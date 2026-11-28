@@ -1,3 +1,13 @@
+## v1.1.8 (2026-11-28)
+
+### Fix
+
+- make host range and count follow RFC 3021 and RFC 6164
+
+### Refactor
+
+- align code and UI wording with the glossary
+
 ## v1.1.7 (2026-11-28)
 
 ### Fix
