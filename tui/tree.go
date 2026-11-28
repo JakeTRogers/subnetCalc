@@ -8,12 +8,12 @@ import (
 )
 
 // SubnetNode represents a node in the subnet tree hierarchy.
-// Each node embeds network information and can be split into two child subnets
-// or joined back with its sibling into the parent subnet.
+// Each node embeds network information and can be split into two Subnets,
+// or joined with its sibling back into their Supernet.
 type SubnetNode struct {
 	Network  subnet.Network // Network holds the subnet calculation details
-	Parent   *SubnetNode    // Parent node, nil for root
-	Children []*SubnetNode  // Child subnets when split
+	Parent   *SubnetNode    // Supernet node, nil for root
+	Children []*SubnetNode  // The two Subnets when split
 	IsSplit  bool           // Whether this node has been split
 }
 
@@ -22,14 +22,14 @@ func (n *SubnetNode) CIDR() netip.Prefix {
 	return n.Network.CIDR
 }
 
-// FirstIP returns the first usable host IP address.
-func (n *SubnetNode) FirstIP() netip.Addr {
-	return n.Network.FirstHostIP
+// FirstHostAddr returns the first Host Address of the Host Range.
+func (n *SubnetNode) FirstHostAddr() netip.Addr {
+	return n.Network.FirstHostAddr
 }
 
-// LastIP returns the last usable host IP address.
-func (n *SubnetNode) LastIP() netip.Addr {
-	return n.Network.LastHostIP
+// LastHostAddr returns the last Host Address of the Host Range.
+func (n *SubnetNode) LastHostAddr() netip.Addr {
+	return n.Network.LastHostAddr
 }
 
 // BroadcastAddr returns the Broadcast Address, or the zero netip.Addr for
@@ -43,40 +43,41 @@ func (n *SubnetNode) SubnetMask() netip.Addr {
 	return n.Network.SubnetMask
 }
 
-// Hosts returns the number of usable host addresses (capped at max uint for large IPv6 networks).
-func (n *SubnetNode) Hosts() uint {
+// HostCount returns the Host Count (capped at max uint for large IPv6 networks).
+func (n *SubnetNode) HostCount() uint {
 	// For display in TUI, cap at max uint
-	if !n.Network.MaxHosts.IsUint64() {
+	if !n.Network.HostCount.IsUint64() {
 		return ^uint(0) // Max uint value
 	}
-	maxHosts := n.Network.MaxHosts.Uint64()
-	if maxHosts > uint64(^uint(0)) {
+	hostCount := n.Network.HostCount.Uint64()
+	if hostCount > uint64(^uint(0)) {
 		return ^uint(0)
 	}
-	return uint(maxHosts)
+	return uint(hostCount)
 }
 
 // ExportNode is a JSON-serializable representation of a subnet node.
 // It mirrors SubnetNode but uses string representations suitable for JSON output.
 type ExportNode struct {
 	CIDR          string        `json:"cidr"`                    // Network in CIDR notation
-	FirstIP       string        `json:"firstIP"`                 // First usable host IP
-	LastIP        string        `json:"lastIP"`                  // Last usable host IP
-	BroadcastAddr string        `json:"broadcastAddr,omitempty"` // Broadcast address, omitted when the Network has none
+	FirstHostAddr string        `json:"firstIP"`                 // First Host Address
+	LastHostAddr  string        `json:"lastIP"`                  // Last Host Address
+	BroadcastAddr string        `json:"broadcastAddr,omitempty"` // Broadcast Address, omitted when the Network has none
 	SubnetMask    string        `json:"subnetMask"`              // Subnet mask
-	Hosts         uint          `json:"hosts"`                   // Number of usable hosts
-	Children      []*ExportNode `json:"children,omitempty"`      // Child subnets if split
+	HostCount     uint          `json:"hosts"`                   // Host Count
+	Children      []*ExportNode `json:"children,omitempty"`      // The two Subnets if split
 }
 
-// createSubnetNode creates a new subnet node from a prefix.
-func createSubnetNode(prefix netip.Prefix, parent *SubnetNode) *SubnetNode {
+// createSubnetNode creates a new subnet node from a prefix, with supernet as
+// its Supernet node (nil for the root).
+func createSubnetNode(prefix netip.Prefix, supernet *SubnetNode) *SubnetNode {
 	return &SubnetNode{
 		Network: subnet.NewNetworkFromPrefix(prefix),
-		Parent:  parent,
+		Parent:  supernet,
 	}
 }
 
-// Split divides a subnet node into two child subnets by incrementing the prefix length.
+// Split halves a subnet node into two Subnets whose Prefix Length is one greater.
 // Returns true if the split was successful, false if already split or already at
 // the address family's maximum prefix length (/32 for IPv4, /128 for IPv6).
 func (n *SubnetNode) Split() bool {
@@ -88,11 +89,11 @@ func (n *SubnetNode) Split() bool {
 	newBits := cidr.Bits() + 1
 	networkAddr := cidr.Masked().Addr()
 
-	// First child: same network address, smaller prefix
+	// First Subnet: same Network Address, longer Prefix Length
 	child1Prefix := netip.PrefixFrom(networkAddr, newBits)
 	n.Children = append(n.Children, createSubnetNode(child1Prefix, n))
 
-	// Second child: the address after the first child's last address
+	// Second Subnet: the address after the first Subnet's last address
 	child2Addr := n.Children[0].Network.LastAddr().Next()
 	child2Prefix := netip.PrefixFrom(child2Addr, newBits)
 	n.Children = append(n.Children, createSubnetNode(child2Prefix, n))
@@ -101,10 +102,10 @@ func (n *SubnetNode) Split() bool {
 	return true
 }
 
-// SplitToDepth recursively splits the subnet until all leaves reach the target prefix length.
-// For example, SplitToDepth(26) on a /24 creates four /26 subnets.
-func (n *SubnetNode) SplitToDepth(targetBits int) {
-	if n.Network.CIDR.Bits() >= targetBits {
+// Divide carves the node into all Subnets of the given Prefix Length by
+// splitting repeatedly. For example, Divide(26) on a /24 creates four /26 Subnets.
+func (n *SubnetNode) Divide(prefixLength int) {
+	if n.Network.CIDR.Bits() >= prefixLength {
 		return
 	}
 
@@ -113,20 +114,20 @@ func (n *SubnetNode) SplitToDepth(targetBits int) {
 		return
 	}
 
-	// Recursively split children
+	// Recursively divide the Subnets
 	for _, child := range n.Children {
-		child.SplitToDepth(targetBits)
+		child.Divide(prefixLength)
 	}
 }
 
-// Join merges all children back into this node, undoing any splits.
+// Join joins all Subnets back into this node, undoing any splits.
 // Returns true if joined, false if the node was not split.
 func (n *SubnetNode) Join() bool {
 	if !n.IsSplit {
 		return false
 	}
 
-	// Recursively join children first
+	// Recursively join the Subnets first
 	for _, child := range n.Children {
 		child.Join()
 	}
@@ -139,11 +140,11 @@ func (n *SubnetNode) Join() bool {
 // toExportNode converts SubnetNode tree to ExportNode tree.
 func (n *SubnetNode) toExportNode() *ExportNode {
 	export := &ExportNode{
-		CIDR:       n.Network.CIDR.String(),
-		FirstIP:    n.Network.FirstHostIP.String(),
-		LastIP:     n.Network.LastHostIP.String(),
-		SubnetMask: n.Network.SubnetMask.String(),
-		Hosts:      n.Hosts(),
+		CIDR:          n.Network.CIDR.String(),
+		FirstHostAddr: n.Network.FirstHostAddr.String(),
+		LastHostAddr:  n.Network.LastHostAddr.String(),
+		SubnetMask:    n.Network.SubnetMask.String(),
+		HostCount:     n.HostCount(),
 	}
 	if n.Network.BroadcastAddr.IsValid() {
 		export.BroadcastAddr = n.Network.BroadcastAddr.String()
@@ -157,7 +158,7 @@ func (n *SubnetNode) toExportNode() *ExportNode {
 }
 
 // ExportJSON returns the subnet tree as a formatted JSON string.
-// The output includes the full tree structure with all split children.
+// The output includes the full tree structure with all split Subnets.
 func (n *SubnetNode) ExportJSON() (string, error) {
 	export := n.toExportNode()
 	jsonBytes, err := json.MarshalIndent(export, "", "  ")
@@ -167,15 +168,15 @@ func (n *SubnetNode) ExportJSON() (string, error) {
 	return string(jsonBytes), nil
 }
 
-// getAncestorAtDepth returns the ancestor at a specific prefix length.
-func getAncestorAtDepth(node *SubnetNode, targetBits int) *SubnetNode {
+// getAncestorAtPrefixLength returns the ancestor at a specific Prefix Length.
+func getAncestorAtPrefixLength(node *SubnetNode, prefixLength int) *SubnetNode {
 	if node == nil {
 		return nil
 	}
-	if node.Network.CIDR.Bits() == targetBits {
+	if node.Network.CIDR.Bits() == prefixLength {
 		return node
 	}
-	return getAncestorAtDepth(node.Parent, targetBits)
+	return getAncestorAtPrefixLength(node.Parent, prefixLength)
 }
 
 // collectLeaves recursively collects all leaf nodes into the provided slice.
@@ -195,14 +196,15 @@ func collectLeaves(node *SubnetNode, leaves *[]*SubnetNode) {
 
 // DeepCopy creates an independent deep copy of the subnet tree.
 // The new tree has the same structure and Network values but separate memory,
-// allowing modifications without affecting the original.
-func (n *SubnetNode) DeepCopy(parent *SubnetNode) *SubnetNode {
+// allowing modifications without affecting the original. supernet becomes the
+// copy's Supernet node; pass nil when copying the root.
+func (n *SubnetNode) DeepCopy(supernet *SubnetNode) *SubnetNode {
 	if n == nil {
 		return nil
 	}
 	nodeCopy := &SubnetNode{
 		Network: n.Network, // Network is a value type, safe to copy directly
-		Parent:  parent,
+		Parent:  supernet,
 		IsSplit: n.IsSplit,
 	}
 	for _, child := range n.Children {

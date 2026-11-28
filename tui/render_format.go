@@ -48,7 +48,7 @@ func formatRangeParts(firstIP, lastIP, networkAddr string) rangeParts {
 	return rangeParts{first: firstStr, last: lastStr}
 }
 
-// formatRangeAbbreviated formats the IP range, showing only differing octets.
+// formatRangeAbbreviated formats the Host Range, showing only differing octets.
 func formatRangeAbbreviated(firstIP, lastIP, networkAddr string) string {
 	parts := formatRangeParts(firstIP, lastIP, networkAddr)
 	return fmt.Sprintf("%s - %s", parts.first, parts.last)

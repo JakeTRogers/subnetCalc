@@ -16,7 +16,7 @@ type columnWidths struct {
 	mask          int
 	rangeCol      int
 	rangeFirstMax int // max width of first IP part for alignment on "-"
-	hosts         int
+	hostCount     int
 	splitCol      int
 }
 
@@ -25,9 +25,9 @@ func minColumnWidths() columnWidths {
 	return columnWidths{
 		subnet:        12, // "/xx" + some room
 		mask:          12, // "255.255.x.x"
-		rangeCol:      15, // abbreviated range
+		rangeCol:      15, // abbreviated Host Range; also fits the "Host Range" header
 		rangeFirstMax: 0,  // will be calculated
-		hosts:         7,  // "Hosts" (5 chars) + padding for lipgloss rendering
+		hostCount:     12, // "Host Count" (10 chars) + padding for lipgloss rendering
 		splitCol:      5,  // "/xx"
 	}
 }
@@ -38,7 +38,7 @@ func (m Model) renderTable() string {
 		return "No subnets to display"
 	}
 
-	maxBits := m.getMaxBits()
+	longestPrefixLength := m.getLongestPrefixLength()
 	hasSplits := m.hasSplits()
 
 	// Calculate dynamic column widths based on content
@@ -47,17 +47,17 @@ func (m Model) renderTable() string {
 	maskWidth := widths.mask
 	rangeWidth := widths.rangeCol
 	rangeFirstMax := widths.rangeFirstMax
-	hostsWidth := widths.hosts
+	hostCountWidth := widths.hostCount
 	splitColWidth := widths.splitCol
 
 	// Calculate available width for split columns
-	mainWidth := subnetWidth + maskWidth + rangeWidth + hostsWidth + 8
+	mainWidth := subnetWidth + maskWidth + rangeWidth + hostCountWidth + 8
 	availableWidth := m.width - mainWidth - 4
 
 	// Number of split columns: from initial prefix to deepest split
 	numSplitLevels := 0
 	if hasSplits {
-		numSplitLevels = maxBits - m.initialPrefix + 1
+		numSplitLevels = longestPrefixLength - m.initialPrefix + 1
 	}
 
 	maxVisibleSplitCols := max(1, min(availableWidth/splitColWidth, numSplitLevels))
@@ -68,10 +68,10 @@ func (m Model) renderTable() string {
 	scrollOffset = max(0, min(scrollOffset, maxScroll))
 
 	// Build header
-	header := m.buildHeader(subnetWidth, maskWidth, rangeWidth, hostsWidth, splitColWidth, maxBits, hasSplits, maxVisibleSplitCols, scrollOffset)
+	header := m.buildHeader(subnetWidth, maskWidth, rangeWidth, hostCountWidth, splitColWidth, longestPrefixLength, hasSplits, maxVisibleSplitCols, scrollOffset)
 
 	// Pre-calculate span information
-	columnSpans := m.calculateColumnSpans(numSplitLevels, maxBits, hasSplits)
+	columnSpans := m.calculateColumnSpans(numSplitLevels, longestPrefixLength, hasSplits)
 
 	// Calculate viewport and scroll (using local copy for this render pass)
 	viewportHeight := max(3, m.height-10)
@@ -79,7 +79,7 @@ func (m Model) renderTable() string {
 	maxVerticalScroll := max(0, len(m.rows)-viewportHeight)
 
 	// Build rows
-	rowStrings := m.buildRows(verticalScroll, viewportHeight, subnetWidth, maskWidth, rangeWidth, rangeFirstMax, hostsWidth, splitColWidth, maxBits, hasSplits, maxVisibleSplitCols, scrollOffset, columnSpans)
+	rowStrings := m.buildRows(verticalScroll, viewportHeight, subnetWidth, maskWidth, rangeWidth, rangeFirstMax, hostCountWidth, splitColWidth, longestPrefixLength, hasSplits, maxVisibleSplitCols, scrollOffset, columnSpans)
 
 	// Scroll indicator
 	scrollIndicator := m.buildScrollIndicator(verticalScroll, hasSplits, numSplitLevels, maxVisibleSplitCols, scrollOffset, maxScroll, viewportHeight, maxVerticalScroll)
@@ -97,32 +97,29 @@ func (m Model) renderTable() string {
 }
 
 // buildHeader constructs the table header row.
-func (m Model) buildHeader(subnetWidth, maskWidth, rangeWidth, hostsWidth, splitColWidth, maxBits int, hasSplits bool, maxVisibleSplitCols, scrollOffset int) string {
+func (m Model) buildHeader(subnetWidth, maskWidth, rangeWidth, hostCountWidth, splitColWidth, longestPrefixLength int, hasSplits bool, maxVisibleSplitCols, scrollOffset int) string {
 	var headerParts []string
 
 	subnetLabel := "Subnet"
 	maskLabel := "Subnet Mask"
-	rangeLabel := "Assignable Range"
-	hostsLabel := "Hosts"
+	rangeLabel := "Host Range"
+	hostCountLabel := "Host Count"
 
 	// Abbreviate headers if columns are too narrow
 	if maskWidth < 12 {
 		maskLabel = "Mask"
 	}
-	if rangeWidth < 17 {
-		rangeLabel = "Range"
-	}
 
 	headerParts = append(headerParts, ui.HeaderStyle.Width(subnetWidth).Render(subnetLabel))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(maskWidth).Render(maskLabel))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(rangeWidth).Render(rangeLabel))
-	headerParts = append(headerParts, ui.HeaderStyle.Width(hostsWidth).Render(hostsLabel))
+	headerParts = append(headerParts, ui.HeaderStyle.Width(hostCountWidth).Render(hostCountLabel))
 
 	// Add split column headers
 	if hasSplits {
 		for i := range maxVisibleSplitCols {
 			colIdx := i + scrollOffset
-			bits := max(maxBits-colIdx, m.initialPrefix)
+			bits := max(longestPrefixLength-colIdx, m.initialPrefix)
 			color := ui.GetColorForPrefix(bits, m.initialPrefix)
 			colHeader := lipgloss.NewStyle().
 				Bold(true).
@@ -155,7 +152,7 @@ func (m Model) calculateVerticalScroll(viewportHeight int) int {
 }
 
 // buildRows constructs the visible row strings.
-func (m Model) buildRows(verticalScroll, viewportHeight, subnetWidth, maskWidth, rangeWidth, rangeFirstMax, hostsWidth, splitColWidth, maxBits int, hasSplits bool, maxVisibleSplitCols, scrollOffset int, columnSpans map[int][]spanInfo) []string {
+func (m Model) buildRows(verticalScroll, viewportHeight, subnetWidth, maskWidth, rangeWidth, rangeFirstMax, hostCountWidth, splitColWidth, longestPrefixLength int, hasSplits bool, maxVisibleSplitCols, scrollOffset int, columnSpans map[int][]spanInfo) []string {
 	var rowStrings []string
 
 	for rowIdx := verticalScroll; rowIdx < len(m.rows) && rowIdx < verticalScroll+viewportHeight; rowIdx++ {
@@ -173,20 +170,20 @@ func (m Model) buildRows(verticalScroll, viewportHeight, subnetWidth, maskWidth,
 
 		// Format range with aligned "-" separator
 		networkAddr := node.CIDR().Masked().Addr()
-		parts := formatRangeParts(node.FirstIP().String(), node.LastIP().String(), networkAddr.String())
+		parts := formatRangeParts(node.FirstHostAddr().String(), node.LastHostAddr().String(), networkAddr.String())
 		rangeStr := fmt.Sprintf("%*s - %s", rangeFirstMax, parts.first, parts.last)
 		rangeCell := style.Width(rangeWidth).Render(rangeStr)
 
-		hosts := style.Width(hostsWidth).Render(formatter.FormatNumber(node.Hosts()))
+		hostCount := style.Width(hostCountWidth).Render(formatter.FormatNumber(node.HostCount()))
 
 		var rowParts []string
-		rowParts = append(rowParts, subnet, mask, rangeCell, hosts)
+		rowParts = append(rowParts, subnet, mask, rangeCell, hostCount)
 
 		// Add split hierarchy columns
 		if hasSplits {
 			for i := range maxVisibleSplitCols {
 				colIdx := i + scrollOffset
-				bits := max(maxBits-colIdx, m.initialPrefix)
+				bits := max(longestPrefixLength-colIdx, m.initialPrefix)
 
 				cellContent := m.renderSplitCell(node, rowIdx, bits, splitColWidth, columnSpans, isSelected)
 				rowParts = append(rowParts, cellContent)

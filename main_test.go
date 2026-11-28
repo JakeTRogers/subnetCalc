@@ -71,7 +71,7 @@ func TestCLI_integration(t *testing.T) {
 			name:           "Basic CIDR calculation",
 			args:           []string{"192.168.1.0/24"},
 			expectError:    false,
-			expectedOutput: []string{"Network:", "192.168.1.0/24", "Host Address Range:", "Broadcast Address:", "192.168.1.255"},
+			expectedOutput: []string{"Network:", "192.168.1.0/24", "Host Range:", "Host Count:", "Broadcast Address:", "192.168.1.255"},
 		},
 		{
 			name:           "CIDR with subnet flag",
@@ -94,7 +94,7 @@ func TestCLI_integration(t *testing.T) {
 			name:           "Help command",
 			args:           []string{"--help"},
 			expectError:    false,
-			expectedOutput: []string{"Usage:", "subnetCalc", "calculate subnet"},
+			expectedOutput: []string{"Usage:", "subnetCalc", "Prefix Length", "--prefix-length"},
 		},
 		{
 			name:          "Version command",
@@ -246,7 +246,7 @@ func TestCLI_errorHandling(t *testing.T) {
 			expectError: true,
 		},
 		{
-			name:        "Subnet size smaller than network",
+			name:        "Prefix Length shorter than the Network's",
 			args:        []string{"192.168.1.0/24", "--subnet-size", "20"},
 			expectError: true,
 		},
@@ -282,19 +282,19 @@ func TestCLI_subnetCalculations(t *testing.T) {
 	tests := []struct {
 		name           string
 		cidr           string
-		subnetSize     string
+		prefixLength   string
 		expectedOutput []string
 	}{
 		{
-			name:           "Split /24 into /26",
+			name:           "Divide /24 into /26",
 			cidr:           "192.168.1.0/24",
-			subnetSize:     "26",
+			prefixLength:   "26",
 			expectedOutput: []string{"contains 4", "/26 subnets", "192.168.1.0/26", "192.168.1.64/26", "192.168.1.128/26", "192.168.1.192/26"},
 		},
 		{
-			name:           "Split /25 into /27 (from README example)",
+			name:           "Divide /25 into /27 (from README example)",
 			cidr:           "192.168.10.0/25",
-			subnetSize:     "27",
+			prefixLength:   "27",
 			expectedOutput: []string{"contains 4", "/27 subnets", "192.168.10.0/27", "192.168.10.32/27", "192.168.10.64/27", "192.168.10.96/27"},
 		},
 	}
@@ -303,7 +303,7 @@ func TestCLI_subnetCalculations(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout bytes.Buffer
 
-			cmd := exec.Command(binary, tt.cidr, "--subnet-size", tt.subnetSize)
+			cmd := exec.Command(binary, tt.cidr, "--prefix-length", tt.prefixLength)
 			cmd.Stdout = &stdout
 
 			err := cmd.Run()
@@ -336,7 +336,7 @@ func TestCLI_flags(t *testing.T) {
 		shouldFail     bool
 	}{
 		{
-			name:           "Subnet size flag with styled output",
+			name:           "Subnet-size alias with styled output",
 			args:           []string{"192.168.1.0/24", "--subnet-size", "26"},
 			expectedOutput: []string{"contains 4", "/26 subnets"},
 			shouldFail:     false,

@@ -18,7 +18,7 @@ type spanInfo struct {
 }
 
 // calculateColumnSpans pre-calculates span information for each column.
-func (m Model) calculateColumnSpans(numSplitLevels, maxBits int, hasSplits bool) map[int][]spanInfo {
+func (m Model) calculateColumnSpans(numSplitLevels, longestPrefixLength int, hasSplits bool) map[int][]spanInfo {
 	columnSpans := make(map[int][]spanInfo)
 
 	if !hasSplits {
@@ -26,7 +26,7 @@ func (m Model) calculateColumnSpans(numSplitLevels, maxBits int, hasSplits bool)
 	}
 
 	for colIdx := range numSplitLevels {
-		bits := max(maxBits-colIdx, m.initialPrefix)
+		bits := max(longestPrefixLength-colIdx, m.initialPrefix)
 
 		var spans []spanInfo
 		var currentSpan *spanInfo
@@ -42,7 +42,7 @@ func (m Model) calculateColumnSpans(numSplitLevels, maxBits int, hasSplits bool)
 				continue
 			}
 
-			ancestor := getAncestorAtDepth(node, bits)
+			ancestor := getAncestorAtPrefixLength(node, bits)
 			if ancestor == nil {
 				ancestor = m.root
 			}

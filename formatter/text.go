@@ -36,7 +36,7 @@ func (f *TextFormatter) FormatSubnets(n subnet.Network) (string, error) {
 	fmt.Fprintf(&b, "\nSubnets (%d total):\n", len(n.Subnets))
 
 	for i, sn := range n.Subnets {
-		fmt.Fprintf(&b, "  %d. %s (hosts: %s)\n", i+1, sn.CIDR.String(), FormatMaxHosts(sn.MaxHosts))
+		fmt.Fprintf(&b, "  %d. %s (Host Count: %s)\n", i+1, sn.CIDR.String(), FormatHostCount(sn.HostCount))
 	}
 
 	return b.String(), nil

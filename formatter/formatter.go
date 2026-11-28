@@ -73,21 +73,21 @@ type NetworkInfo struct {
 	CIDR          string
 	NetworkAddr   string
 	BroadcastAddr string // "—" for IPv4 /31 and /32; empty for IPv6, which hides it
-	FirstHostIP   string
-	LastHostIP    string
+	FirstHostAddr string
+	LastHostAddr  string
 	SubnetMask    string
-	MaskBits      int
-	MaxHosts      string
+	PrefixLength  int
+	HostCount     string
 }
 
 // SubnetInfo holds formatted subnet information for table display.
 type SubnetInfo struct {
-	CIDR       string
-	SubnetMask string
-	FirstIP    string
-	LastIP     string
-	Broadcast  string // "—" for IPv4 /31 and /32; empty for IPv6, which hides it
-	Hosts      string
+	CIDR          string
+	SubnetMask    string
+	FirstHostAddr string
+	LastHostAddr  string
+	BroadcastAddr string // "—" for IPv4 /31 and /32; empty for IPv6, which hides it
+	HostCount     string
 }
 
 // noBroadcastAddr is shown in place of the Broadcast Address for IPv4 /31 and /32.
@@ -113,23 +113,23 @@ func ToNetworkInfo(n subnet.Network) NetworkInfo {
 		CIDR:          n.CIDR.String(),
 		NetworkAddr:   n.NetworkAddr.String(),
 		BroadcastAddr: broadcastDisplay(n),
-		FirstHostIP:   n.FirstHostIP.String(),
-		LastHostIP:    n.LastHostIP.String(),
+		FirstHostAddr: n.FirstHostAddr.String(),
+		LastHostAddr:  n.LastHostAddr.String(),
 		SubnetMask:    n.SubnetMask.String(),
-		MaskBits:      n.MaskBits,
-		MaxHosts:      FormatMaxHosts(n.MaxHosts),
+		PrefixLength:  n.PrefixLength,
+		HostCount:     FormatHostCount(n.HostCount),
 	}
 }
 
 // ToSubnetInfo converts a subnet.Network to formatted SubnetInfo for table display.
 func ToSubnetInfo(n subnet.Network) SubnetInfo {
 	return SubnetInfo{
-		CIDR:       n.CIDR.String(),
-		SubnetMask: n.SubnetMask.String(),
-		FirstIP:    n.FirstHostIP.String(),
-		LastIP:     n.LastHostIP.String(),
-		Broadcast:  broadcastDisplay(n),
-		Hosts:      FormatMaxHosts(n.MaxHosts),
+		CIDR:          n.CIDR.String(),
+		SubnetMask:    n.SubnetMask.String(),
+		FirstHostAddr: n.FirstHostAddr.String(),
+		LastHostAddr:  n.LastHostAddr.String(),
+		BroadcastAddr: broadcastDisplay(n),
+		HostCount:     FormatHostCount(n.HostCount),
 	}
 }
 
@@ -142,24 +142,24 @@ func ToSubnetInfoSlice(networks []subnet.Network) []SubnetInfo {
 	return result
 }
 
-// FormatMaxHosts returns a human-readable string for max hosts.
+// FormatHostCount returns a human-readable Host Count.
 // Caps display at a readable threshold for very large IPv6 networks.
-func FormatMaxHosts(maxHosts *big.Int) string {
-	if maxHosts == nil {
+func FormatHostCount(hostCount *big.Int) string {
+	if hostCount == nil {
 		return "0"
 	}
 
 	// Threshold: 2^64 (display as ">2^64" for anything larger)
 	threshold := new(big.Int).Exp(big.NewInt(2), big.NewInt(64), nil)
 
-	if maxHosts.Cmp(threshold) >= 0 {
+	if hostCount.Cmp(threshold) >= 0 {
 		// Find approximate power of 2
-		bitLen := maxHosts.BitLen()
+		bitLen := hostCount.BitLen()
 		return fmt.Sprintf(">2^%d", bitLen-1)
 	}
 
 	// For smaller numbers, format with commas
-	return formatBigIntWithCommas(maxHosts)
+	return formatBigIntWithCommas(hostCount)
 }
 
 // formatBigIntWithCommas formats a big.Int with thousand separators.
@@ -210,11 +210,11 @@ func FormatNetworkSummary(info NetworkInfo) string {
 	var b strings.Builder
 	b.WriteString("\n")
 	b.WriteString(labelStyle.Render("               Network:") + " " + valueStyle.Render(info.CIDR) + "\n")
-	b.WriteString(labelStyle.Render("    Host Address Range:") + " " + valueStyle.Render(info.FirstHostIP+" - "+info.LastHostIP) + "\n")
+	b.WriteString(labelStyle.Render("            Host Range:") + " " + valueStyle.Render(info.FirstHostAddr+" - "+info.LastHostAddr) + "\n")
 	if info.BroadcastAddr != "" {
 		b.WriteString(labelStyle.Render("     Broadcast Address:") + " " + valueStyle.Render(info.BroadcastAddr) + "\n")
 	}
 	b.WriteString(labelStyle.Render("           Subnet Mask:") + " " + valueStyle.Render(info.SubnetMask) + "\n")
-	b.WriteString(labelStyle.Render("         Maximum Hosts:") + " " + valueStyle.Render(info.MaxHosts) + "\n")
+	b.WriteString(labelStyle.Render("            Host Count:") + " " + valueStyle.Render(info.HostCount) + "\n")
 	return b.String()
 }

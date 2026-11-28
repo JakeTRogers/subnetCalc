@@ -61,8 +61,8 @@ func TestPrintNetworkOutput_formats(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to create test network: %v", err)
 		}
-		if err := networkWithSubnets.Split(26); err != nil {
-			t.Fatalf("Failed to split network: %v", err)
+		if err := networkWithSubnets.Divide(26); err != nil {
+			t.Fatalf("Failed to divide network: %v", err)
 		}
 
 		f := formatter.NewTableFormatter(120)
@@ -74,7 +74,7 @@ func TestPrintNetworkOutput_formats(t *testing.T) {
 		}
 		subnetsOutput := buf.String()
 
-		// Should have 4 subnets for /24 split to /26
+		// Dividing a /24 into /26 Subnets gives 4 Subnets
 		if !strings.Contains(subnetsOutput, "192.168.0.0") {
 			t.Error("Subnet output should contain first subnet")
 		}
@@ -94,7 +94,7 @@ func TestRootCmd_validation(t *testing.T) {
 	}
 
 	// Check that required flags exist
-	flags := []string{"json", "interactive", "subnet-size", "verbose"}
+	flags := []string{"json", "interactive", "prefix-length", "subnet-size", "verbose"}
 	for _, flag := range flags {
 		if cmd.Flags().Lookup(flag) == nil && cmd.PersistentFlags().Lookup(flag) == nil {
 			t.Errorf("Expected flag %q not found", flag)
@@ -185,7 +185,7 @@ func TestRootCmd_invalidCIDR(t *testing.T) {
 	}
 }
 
-func TestRootCmd_subnetSplit(t *testing.T) {
+func TestRootCmd_divide(t *testing.T) {
 	t.Parallel()
 	testCmd := NewRootCommand()
 
@@ -196,11 +196,11 @@ func TestRootCmd_subnetSplit(t *testing.T) {
 
 	err := testCmd.Execute()
 	if err != nil {
-		t.Fatalf("Expected no error for subnet split, got: %v", err)
+		t.Fatalf("Expected no error when dividing, got: %v", err)
 	}
 
 	output := buf.String()
-	// /24 split to /26 produces 4 subnets
+	// Dividing a /24 into /26 Subnets gives 4 Subnets
 	if !strings.Contains(output, "192.168.0.0") {
 		t.Error("Output should contain first subnet")
 	}
@@ -215,22 +215,22 @@ func TestRootCmd_subnetSplit(t *testing.T) {
 	}
 }
 
-func TestRootCmd_invalidSubnetSplit(t *testing.T) {
+func TestRootCmd_invalidDivide(t *testing.T) {
 	t.Parallel()
 	testCmd := NewRootCommand()
 
 	var buf bytes.Buffer
 	testCmd.SetOut(&buf)
 	testCmd.SetErr(&buf)
-	// Subnet size smaller than network prefix is invalid
+	// A Prefix Length shorter than the Network's is invalid
 	testCmd.SetArgs([]string{"192.168.0.0/24", "-s", "16"})
 
 	err := testCmd.Execute()
 	if err == nil {
-		t.Error("Expected error for invalid subnet split (size smaller than network)")
+		t.Error("Expected error for a Prefix Length shorter than the Network's")
 	}
-	if !strings.Contains(err.Error(), "splitting network") {
-		t.Errorf("Expected 'splitting network' in error, got: %v", err)
+	if !strings.Contains(err.Error(), "dividing network") {
+		t.Errorf("Expected 'dividing network' in error, got: %v", err)
 	}
 }
 
@@ -329,5 +329,71 @@ func TestExecute_usesRootCmd(t *testing.T) {
 	err := Execute()
 	if err != nil {
 		t.Errorf("Execute() returned unexpected error: %v", err)
+	}
+}
+
+// runRoot executes a fresh root command with args and returns its output and error.
+func runRoot(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	cmd := NewRootCommand()
+	var buf bytes.Buffer
+	cmd.SetOut(&buf)
+	cmd.SetErr(&buf)
+	cmd.SetArgs(args)
+	err := cmd.Execute()
+	return buf.String(), err
+}
+
+func TestRootCmd_prefixLengthAlias(t *testing.T) {
+	t.Parallel()
+	want, err := runRoot(t, "10.0.0.0/24", "-s", "26")
+	if err != nil {
+		t.Fatalf("-s 26: unexpected error: %v", err)
+	}
+	if !strings.Contains(want, "10.0.0.192/26") {
+		t.Fatalf("-s 26 output does not list the /26 Subnets:\n%s", want)
+	}
+
+	for _, args := range [][]string{
+		{"10.0.0.0/24", "--prefix-length", "26"},
+		{"10.0.0.0/24", "--subnet-size", "26"},
+		{"10.0.0.0/24", "--prefix-length", "26", "-s", "26"},
+	} {
+		got, err := runRoot(t, args...)
+		if err != nil {
+			t.Errorf("%v: unexpected error: %v", args, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("%v: output differs from -s 26\ngot:\n%s\nwant:\n%s", args, got, want)
+		}
+	}
+}
+
+func TestRootCmd_prefixLengthConflict(t *testing.T) {
+	t.Parallel()
+	_, err := runRoot(t, "10.0.0.0/24", "--prefix-length", "26", "-s", "27")
+	if err == nil {
+		t.Fatal("expected an error when --prefix-length and --subnet-size differ")
+	}
+	for _, s := range []string{"--prefix-length", "--subnet-size", "26", "27"} {
+		if !strings.Contains(err.Error(), s) {
+			t.Errorf("error %q should mention %q", err, s)
+		}
+	}
+}
+
+func TestRootCmd_prefixLengthJSON(t *testing.T) {
+	t.Parallel()
+	want, err := runRoot(t, "2001:db8::/48", "--subnet-size", "50", "--json")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got, err := runRoot(t, "2001:db8::/48", "--prefix-length", "50", "--json")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != want {
+		t.Errorf("--prefix-length JSON differs from --subnet-size\ngot:\n%s\nwant:\n%s", got, want)
 	}
 }
