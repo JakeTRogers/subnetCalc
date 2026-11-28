@@ -55,15 +55,6 @@ func TestNewNetwork_variations(t *testing.T) {
 			wantMaskBits:    24,
 		},
 		{
-			name:            "IPv6 /64",
-			cidr:            "2001:db8::/64",
-			wantNetworkAddr: "2001:db8::",
-			wantBroadcast:   "2001:db8::ffff:ffff:ffff:ffff",
-			wantFirstIP:     "2001:db8::1",
-			wantLastIP:      "2001:db8::ffff:ffff:ffff:fffe",
-			wantMaskBits:    64,
-		},
-		{
 			name:    "Invalid CIDR",
 			cidr:    "invalid",
 			wantErr: true,
@@ -212,15 +203,45 @@ func TestCalculateMaxHosts_variations(t *testing.T) {
 			want:     big.NewInt(16777214),
 		},
 		{
+			name:     "/30 network",
+			addrBits: 32,
+			maskBits: 30,
+			want:     big.NewInt(2),
+		},
+		{
 			name:     "/32 network",
 			addrBits: 32,
 			maskBits: 32,
-			want:     big.NewInt(0),
+			want:     big.NewInt(1),
 		},
 		{
 			name:     "/31 network",
 			addrBits: 32,
 			maskBits: 31,
+			want:     big.NewInt(2),
+		},
+		{
+			name:     "IPv6 /126 network",
+			addrBits: 128,
+			maskBits: 126,
+			want:     big.NewInt(3),
+		},
+		{
+			name:     "IPv6 /127 network",
+			addrBits: 128,
+			maskBits: 127,
+			want:     big.NewInt(2),
+		},
+		{
+			name:     "IPv6 /128 network",
+			addrBits: 128,
+			maskBits: 128,
+			want:     big.NewInt(1),
+		},
+		{
+			name:     "invalid mask longer than address",
+			addrBits: 32,
+			maskBits: 33,
 			want:     big.NewInt(0),
 		},
 	}
@@ -347,5 +368,89 @@ func BenchmarkSplit(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		n, _ := NewNetwork("10.0.0.0/8")
 		_ = n.Split(16)
+	}
+}
+
+func TestNewNetworkFromPrefix_hostAddresses(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		cidr          string
+		wantFirstIP   string
+		wantLastIP    string
+		wantMaxHosts  string
+		wantBroadcast string // empty means the Network has no Broadcast Address
+	}{
+		{name: "IPv4 /30", cidr: "10.0.0.0/30", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.2", wantMaxHosts: "2", wantBroadcast: "10.0.0.3"},
+		{name: "IPv4 /31", cidr: "10.0.0.0/31", wantFirstIP: "10.0.0.0", wantLastIP: "10.0.0.1", wantMaxHosts: "2"},
+		{name: "IPv4 /32", cidr: "10.0.0.1/32", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.1", wantMaxHosts: "1"},
+		{name: "IPv6 /64", cidr: "2001:db8::/64", wantFirstIP: "2001:db8::1", wantLastIP: "2001:db8::ffff:ffff:ffff:ffff", wantMaxHosts: "18446744073709551615"},
+		{name: "IPv6 /126", cidr: "2001:db8::/126", wantFirstIP: "2001:db8::1", wantLastIP: "2001:db8::3", wantMaxHosts: "3"},
+		{name: "IPv6 /127", cidr: "2001:db8::/127", wantFirstIP: "2001:db8::", wantLastIP: "2001:db8::1", wantMaxHosts: "2"},
+		{name: "IPv6 /128", cidr: "2001:db8::5/128", wantFirstIP: "2001:db8::5", wantLastIP: "2001:db8::5", wantMaxHosts: "1"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			n := NewNetworkFromPrefix(netip.MustParsePrefix(tt.cidr))
+
+			if got := n.FirstHostIP.String(); got != tt.wantFirstIP {
+				t.Errorf("FirstHostIP = %s, want %s", got, tt.wantFirstIP)
+			}
+			if got := n.LastHostIP.String(); got != tt.wantLastIP {
+				t.Errorf("LastHostIP = %s, want %s", got, tt.wantLastIP)
+			}
+			if got := n.MaxHosts.String(); got != tt.wantMaxHosts {
+				t.Errorf("MaxHosts = %s, want %s", got, tt.wantMaxHosts)
+			}
+			if tt.wantBroadcast == "" {
+				if n.BroadcastAddr.IsValid() {
+					t.Errorf("BroadcastAddr = %s, want none", n.BroadcastAddr)
+				}
+				return
+			}
+			if got := n.BroadcastAddr.String(); got != tt.wantBroadcast {
+				t.Errorf("BroadcastAddr = %s, want %s", got, tt.wantBroadcast)
+			}
+		})
+	}
+}
+
+func TestNetwork_Split_contiguousSmallPrefixes(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name       string
+		cidr       string
+		targetBits int
+		want       []string
+	}{
+		{name: "IPv4 /29 into /31", cidr: "10.0.0.0/29", targetBits: 31, want: []string{"10.0.0.0/31", "10.0.0.2/31", "10.0.0.4/31", "10.0.0.6/31"}},
+		{name: "IPv4 /30 into /32", cidr: "10.0.0.0/30", targetBits: 32, want: []string{"10.0.0.0/32", "10.0.0.1/32", "10.0.0.2/32", "10.0.0.3/32"}},
+		{name: "IPv4 top of space into /32", cidr: "255.255.255.254/31", targetBits: 32, want: []string{"255.255.255.254/32", "255.255.255.255/32"}},
+		{name: "IPv6 /62 into /64", cidr: "2001:db8::/62", targetBits: 64, want: []string{"2001:db8::/64", "2001:db8:0:1::/64", "2001:db8:0:2::/64", "2001:db8:0:3::/64"}},
+		{name: "IPv6 /125 into /127", cidr: "2001:db8::/125", targetBits: 127, want: []string{"2001:db8::/127", "2001:db8::2/127", "2001:db8::4/127", "2001:db8::6/127"}},
+		{name: "IPv6 /126 into /128", cidr: "2001:db8::/126", targetBits: 128, want: []string{"2001:db8::/128", "2001:db8::1/128", "2001:db8::2/128", "2001:db8::3/128"}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			n, err := NewNetwork(tt.cidr)
+			if err != nil {
+				t.Fatalf("NewNetwork() error = %v", err)
+			}
+			if err := n.Split(tt.targetBits); err != nil {
+				t.Fatalf("Split() error = %v", err)
+			}
+			if len(n.Subnets) != len(tt.want) {
+				t.Fatalf("Split() created %d subnets, want %d", len(n.Subnets), len(tt.want))
+			}
+			for i, s := range n.Subnets {
+				if got := s.CIDR.String(); got != tt.want[i] {
+					t.Errorf("Subnets[%d] = %s, want %s", i, got, tt.want[i])
+				}
+			}
+		})
 	}
 }

@@ -48,11 +48,13 @@ func (f *TableFormatter) FormatSubnets(n subnet.Network) (string, error) {
 	}
 
 	subnets := ToSubnetInfoSlice(n.Subnets)
-	return f.renderTable(n.CIDR.String(), subnets), nil
+	// IPv6 Networks have no Broadcast Address, so their table has no Broadcast column.
+	showBroadcast := n.CIDR.Addr().Is4()
+	return f.renderTable(n.CIDR.String(), subnets, showBroadcast), nil
 }
 
 // renderTable renders a subnet table.
-func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) string {
+func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo, showBroadcast bool) string {
 	if len(subnets) == 0 {
 		return "No subnets to display"
 	}
@@ -63,7 +65,9 @@ func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) st
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colSubnetWidth).Render("Subnet"))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colMaskWidth).Render("Subnet Mask"))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colRangeWidth).Render("Assignable Range"))
-	headerParts = append(headerParts, ui.HeaderStyle.Width(colBroadcastWidth).Render("Broadcast"))
+	if showBroadcast {
+		headerParts = append(headerParts, ui.HeaderStyle.Width(colBroadcastWidth).Render("Broadcast"))
+	}
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colHostsWidth).Render("Hosts"))
 
 	header := lipgloss.JoinHorizontal(lipgloss.Top, headerParts...)
@@ -85,11 +89,13 @@ func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) st
 		mask := style.Width(colMaskWidth).Render(sn.SubnetMask)
 		rangeStr := fmt.Sprintf("%s - %s", sn.FirstIP, sn.LastIP)
 		rangeCell := style.Width(colRangeWidth).Render(rangeStr)
-		broadcastCell := style.Width(colBroadcastWidth).Render(sn.Broadcast)
 		hosts := style.Width(colHostsWidth).Render(sn.Hosts)
 
-		var rowParts []string
-		rowParts = append(rowParts, num, cidr, mask, rangeCell, broadcastCell, hosts)
+		rowParts := []string{num, cidr, mask, rangeCell}
+		if showBroadcast {
+			rowParts = append(rowParts, style.Width(colBroadcastWidth).Render(sn.Broadcast))
+		}
+		rowParts = append(rowParts, hosts)
 		rowStrings = append(rowStrings, lipgloss.JoinHorizontal(lipgloss.Top, rowParts...))
 	}
 

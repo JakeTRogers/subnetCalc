@@ -32,7 +32,8 @@ func (n *SubnetNode) LastIP() netip.Addr {
 	return n.Network.LastHostIP
 }
 
-// BroadcastAddr returns the broadcast address (last IP in range for IPv6).
+// BroadcastAddr returns the Broadcast Address, or the zero netip.Addr for
+// IPv4 /31 and /32 and all IPv6 Networks, which have none.
 func (n *SubnetNode) BroadcastAddr() netip.Addr {
 	return n.Network.BroadcastAddr
 }
@@ -58,13 +59,13 @@ func (n *SubnetNode) Hosts() uint {
 // ExportNode is a JSON-serializable representation of a subnet node.
 // It mirrors SubnetNode but uses string representations suitable for JSON output.
 type ExportNode struct {
-	CIDR          string        `json:"cidr"`               // Network in CIDR notation
-	FirstIP       string        `json:"firstIP"`            // First usable host IP
-	LastIP        string        `json:"lastIP"`             // Last usable host IP
-	BroadcastAddr string        `json:"broadcastAddr"`      // Broadcast address
-	SubnetMask    string        `json:"subnetMask"`         // Subnet mask
-	Hosts         uint          `json:"hosts"`              // Number of usable hosts
-	Children      []*ExportNode `json:"children,omitempty"` // Child subnets if split
+	CIDR          string        `json:"cidr"`                    // Network in CIDR notation
+	FirstIP       string        `json:"firstIP"`                 // First usable host IP
+	LastIP        string        `json:"lastIP"`                  // Last usable host IP
+	BroadcastAddr string        `json:"broadcastAddr,omitempty"` // Broadcast address, omitted when the Network has none
+	SubnetMask    string        `json:"subnetMask"`              // Subnet mask
+	Hosts         uint          `json:"hosts"`                   // Number of usable hosts
+	Children      []*ExportNode `json:"children,omitempty"`      // Child subnets if split
 }
 
 // createSubnetNode creates a new subnet node from a prefix.
@@ -76,10 +77,11 @@ func createSubnetNode(prefix netip.Prefix, parent *SubnetNode) *SubnetNode {
 }
 
 // Split divides a subnet node into two child subnets by incrementing the prefix length.
-// Returns true if the split was successful, false if already split or at max depth.
+// Returns true if the split was successful, false if already split or already at
+// the address family's maximum prefix length (/32 for IPv4, /128 for IPv6).
 func (n *SubnetNode) Split() bool {
 	cidr := n.Network.CIDR
-	if n.IsSplit || cidr.Bits() >= MaxSplitDepth {
+	if n.IsSplit || cidr.Bits() >= cidr.Addr().BitLen() {
 		return false
 	}
 
@@ -90,9 +92,8 @@ func (n *SubnetNode) Split() bool {
 	child1Prefix := netip.PrefixFrom(networkAddr, newBits)
 	n.Children = append(n.Children, createSubnetNode(child1Prefix, n))
 
-	// Second child: next network address
-	child1Broadcast := n.Children[0].Network.BroadcastAddr
-	child2Addr := child1Broadcast.Next()
+	// Second child: the address after the first child's last address
+	child2Addr := n.Children[0].Network.LastAddr().Next()
 	child2Prefix := netip.PrefixFrom(child2Addr, newBits)
 	n.Children = append(n.Children, createSubnetNode(child2Prefix, n))
 
@@ -138,12 +139,14 @@ func (n *SubnetNode) Join() bool {
 // toExportNode converts SubnetNode tree to ExportNode tree.
 func (n *SubnetNode) toExportNode() *ExportNode {
 	export := &ExportNode{
-		CIDR:          n.Network.CIDR.String(),
-		FirstIP:       n.Network.FirstHostIP.String(),
-		LastIP:        n.Network.LastHostIP.String(),
-		BroadcastAddr: n.Network.BroadcastAddr.String(),
-		SubnetMask:    n.Network.SubnetMask.String(),
-		Hosts:         n.Hosts(),
+		CIDR:       n.Network.CIDR.String(),
+		FirstIP:    n.Network.FirstHostIP.String(),
+		LastIP:     n.Network.LastHostIP.String(),
+		SubnetMask: n.Network.SubnetMask.String(),
+		Hosts:      n.Hosts(),
+	}
+	if n.Network.BroadcastAddr.IsValid() {
+		export.BroadcastAddr = n.Network.BroadcastAddr.String()
 	}
 
 	for _, child := range n.Children {

@@ -72,7 +72,7 @@ type Formatter interface {
 type NetworkInfo struct {
 	CIDR          string
 	NetworkAddr   string
-	BroadcastAddr string
+	BroadcastAddr string // "—" for IPv4 /31 and /32; empty for IPv6, which hides it
 	FirstHostIP   string
 	LastHostIP    string
 	SubnetMask    string
@@ -86,8 +86,25 @@ type SubnetInfo struct {
 	SubnetMask string
 	FirstIP    string
 	LastIP     string
-	Broadcast  string
+	Broadcast  string // "—" for IPv4 /31 and /32; empty for IPv6, which hides it
 	Hosts      string
+}
+
+// noBroadcastAddr is shown in place of the Broadcast Address for IPv4 /31 and /32.
+const noBroadcastAddr = "—"
+
+// broadcastDisplay returns the Broadcast Address for display: the address, a
+// dash for IPv4 Networks without one, or an empty string for IPv6, whose
+// output hides the Broadcast Address entirely.
+func broadcastDisplay(n subnet.Network) string {
+	switch {
+	case n.BroadcastAddr.IsValid():
+		return n.BroadcastAddr.String()
+	case n.CIDR.Addr().Is4():
+		return noBroadcastAddr
+	default:
+		return ""
+	}
 }
 
 // ToNetworkInfo converts a subnet.Network to formatted NetworkInfo for display.
@@ -95,7 +112,7 @@ func ToNetworkInfo(n subnet.Network) NetworkInfo {
 	return NetworkInfo{
 		CIDR:          n.CIDR.String(),
 		NetworkAddr:   n.NetworkAddr.String(),
-		BroadcastAddr: n.BroadcastAddr.String(),
+		BroadcastAddr: broadcastDisplay(n),
 		FirstHostIP:   n.FirstHostIP.String(),
 		LastHostIP:    n.LastHostIP.String(),
 		SubnetMask:    n.SubnetMask.String(),
@@ -111,7 +128,7 @@ func ToSubnetInfo(n subnet.Network) SubnetInfo {
 		SubnetMask: n.SubnetMask.String(),
 		FirstIP:    n.FirstHostIP.String(),
 		LastIP:     n.LastHostIP.String(),
-		Broadcast:  n.BroadcastAddr.String(),
+		Broadcast:  broadcastDisplay(n),
 		Hosts:      FormatMaxHosts(n.MaxHosts),
 	}
 }
@@ -194,7 +211,9 @@ func FormatNetworkSummary(info NetworkInfo) string {
 	b.WriteString("\n")
 	b.WriteString(labelStyle.Render("               Network:") + " " + valueStyle.Render(info.CIDR) + "\n")
 	b.WriteString(labelStyle.Render("    Host Address Range:") + " " + valueStyle.Render(info.FirstHostIP+" - "+info.LastHostIP) + "\n")
-	b.WriteString(labelStyle.Render("     Broadcast Address:") + " " + valueStyle.Render(info.BroadcastAddr) + "\n")
+	if info.BroadcastAddr != "" {
+		b.WriteString(labelStyle.Render("     Broadcast Address:") + " " + valueStyle.Render(info.BroadcastAddr) + "\n")
+	}
 	b.WriteString(labelStyle.Render("           Subnet Mask:") + " " + valueStyle.Render(info.SubnetMask) + "\n")
 	b.WriteString(labelStyle.Render("         Maximum Hosts:") + " " + valueStyle.Render(info.MaxHosts) + "\n")
 	return b.String()

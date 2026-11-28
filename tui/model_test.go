@@ -43,9 +43,27 @@ func TestNewModel_variations(t *testing.T) {
 			wantErr:    true,
 		},
 		{
-			name:       "Invalid target bits (too large)",
+			name:       "Valid /24 split to /32",
+			cidr:       "10.0.0.0/24",
+			targetBits: 32,
+			wantRows:   256,
+		},
+		{
+			name:       "Valid IPv6 /120 split to /128",
+			cidr:       "2001:db8::/120",
+			targetBits: 128,
+			wantRows:   256,
+		},
+		{
+			name:       "Invalid target bits (beyond IPv4 maximum)",
 			cidr:       "192.168.1.0/24",
-			targetBits: 31,
+			targetBits: 33,
+			wantErr:    true,
+		},
+		{
+			name:       "Invalid target bits (beyond IPv6 maximum)",
+			cidr:       "2001:db8::/64",
+			targetBits: 129,
 			wantErr:    true,
 		},
 	}
@@ -824,5 +842,41 @@ func TestModel_handleKeyPress_joinUndo(t *testing.T) {
 	// Should be back to 2 rows
 	if len(afterUndo.rows) != 2 {
 		t.Errorf("rows after undo join = %d, want 2", len(afterUndo.rows))
+	}
+}
+
+func TestNewModel_subnetLimit(t *testing.T) {
+	t.Parallel()
+	_, err := NewModel("2001:db8::/64", 128)
+	if err == nil {
+		t.Fatal("NewModel(2001:db8::/64, 128) error = nil, want subnet limit error")
+	}
+	if !strings.Contains(err.Error(), "limit") {
+		t.Errorf("NewModel() error = %q, want it to mention the subnet limit", err)
+	}
+}
+
+func TestModel_handleKeyPress_splitToMaxPrefix(t *testing.T) {
+	t.Parallel()
+	model, err := NewModel("10.0.0.0/30", 0)
+	if err != nil {
+		t.Fatalf("NewModel() error = %v", err)
+	}
+	model.width, model.height = 120, 40
+
+	split := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}}
+	var m tea.Model = model
+	wantRows := []int{2, 3, 3} // /30 -> two /31s -> /32,/32,/31 -> /32 cannot split
+	for i, want := range wantRows {
+		m, _ = m.(Model).handleKeyPress(split)
+		if got := len(m.(Model).rows); got != want {
+			t.Fatalf("after split %d: rows = %d, want %d", i+1, got, want)
+		}
+	}
+	if got := m.(Model).rows[0].CIDR().String(); got != "10.0.0.0/32" {
+		t.Errorf("rows[0] = %s, want 10.0.0.0/32", got)
+	}
+	if view := m.(Model).View(); strings.Contains(view, "invalid IP") {
+		t.Errorf("View() contains %q:\n%s", "invalid IP", view)
 	}
 }

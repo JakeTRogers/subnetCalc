@@ -23,7 +23,7 @@ type jsonNetwork struct {
 	FirstIP       string        `json:"firstIP"`
 	LastIP        string        `json:"lastIP"`
 	NetworkAddr   string        `json:"networkAddr"`
-	BroadcastAddr string        `json:"broadcastAddr"`
+	BroadcastAddr string        `json:"broadcastAddr,omitempty"`
 	SubnetMask    string        `json:"subnetMask"`
 	MaskBits      int           `json:"maskBits"`
 	MaxHosts      string        `json:"maxHosts"`
@@ -33,14 +33,17 @@ type jsonNetwork struct {
 // toJSONNetwork converts a subnet.Network to jsonNetwork.
 func toJSONNetwork(n subnet.Network) jsonNetwork {
 	jn := jsonNetwork{
-		CIDR:          n.CIDR.String(),
-		FirstIP:       n.FirstHostIP.String(),
-		LastIP:        n.LastHostIP.String(),
-		NetworkAddr:   n.NetworkAddr.String(),
-		BroadcastAddr: n.BroadcastAddr.String(),
-		SubnetMask:    n.SubnetMask.String(),
-		MaskBits:      n.MaskBits,
-		MaxHosts:      FormatMaxHosts(n.MaxHosts),
+		CIDR:        n.CIDR.String(),
+		FirstIP:     n.FirstHostIP.String(),
+		LastIP:      n.LastHostIP.String(),
+		NetworkAddr: n.NetworkAddr.String(),
+		SubnetMask:  n.SubnetMask.String(),
+		MaskBits:    n.MaskBits,
+		MaxHosts:    FormatMaxHosts(n.MaxHosts),
+	}
+
+	if n.BroadcastAddr.IsValid() {
+		jn.BroadcastAddr = n.BroadcastAddr.String()
 	}
 
 	if len(n.Subnets) > 0 {

@@ -16,13 +16,10 @@ import (
 
 	"github.com/JakeTRogers/subnetCalc/formatter"
 	"github.com/JakeTRogers/subnetCalc/internal/ui"
+	"github.com/JakeTRogers/subnetCalc/subnet"
 )
 
 const (
-	// MaxSplitDepth is the maximum prefix length for subnet splitting (e.g., /30).
-	// Splitting beyond this depth is not allowed as /31 and /32 networks have no usable hosts.
-	MaxSplitDepth = 30
-
 	// maxHistorySize is the maximum number of undo/redo entries to keep.
 	// Oldest entries are dropped when this limit is exceeded.
 	maxHistorySize = 50
@@ -46,7 +43,7 @@ type Model struct {
 	cursor         int            // Current row selection
 	width          int            // Terminal width
 	height         int            // Terminal height
-	maxSplitDepth  int            // Maximum prefix length (e.g., 30 for /30)
+	maxSplitDepth  int            // Maximum prefix length of the address family (32 or 128)
 	initialPrefix  int            // The starting prefix length
 	scrollOffset   int            // Horizontal scroll offset for split columns
 	verticalScroll int            // Vertical scroll offset for rows
@@ -67,14 +64,19 @@ func NewModel(cidr string, targetBits int) (Model, error) {
 
 	// Normalize to network address
 	prefix = netip.PrefixFrom(prefix.Masked().Addr(), prefix.Bits())
+	maxBits := prefix.Addr().BitLen()
 
 	// Validate targetBits if specified
 	if targetBits > 0 {
 		if targetBits <= prefix.Bits() {
 			return Model{}, fmt.Errorf("target subnet size /%d must be larger than the network size /%d", targetBits, prefix.Bits())
 		}
-		if targetBits > MaxSplitDepth {
-			return Model{}, fmt.Errorf("target subnet size /%d exceeds maximum allowed /%d", targetBits, MaxSplitDepth)
+		if targetBits > maxBits {
+			return Model{}, fmt.Errorf("target subnet size /%d exceeds maximum allowed /%d", targetBits, maxBits)
+		}
+		// Dividing eagerly builds every Subnet, so apply the same limit as subnet.Network.Split.
+		if diff := targetBits - prefix.Bits(); diff >= 63 || int64(1)<<diff > subnet.MaxGeneratedSubnets {
+			return Model{}, fmt.Errorf("target subnet size /%d would generate 2^%d subnets (limit %d)", targetBits, diff, subnet.MaxGeneratedSubnets)
 		}
 	}
 
@@ -88,7 +90,7 @@ func NewModel(cidr string, targetBits int) (Model, error) {
 	m := Model{
 		root:          root,
 		cursor:        0,
-		maxSplitDepth: MaxSplitDepth,
+		maxSplitDepth: maxBits,
 		initialPrefix: prefix.Bits(),
 		scrollOffset:  0,
 		help:          help.New(),

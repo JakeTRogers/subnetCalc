@@ -14,10 +14,14 @@ import (
 const MaxGeneratedSubnets = 1_000_000
 
 // Network represents an IP network with calculated properties.
+//
+// Host Addresses follow RFC 3021 and RFC 6164 (see docs/adr/0001-rfc-aware-host-addresses.md):
+// only IPv4 Networks of /30 and shorter have a Broadcast Address. For every other
+// Network, BroadcastAddr is the zero netip.Addr; check it with IsValid before use.
 type Network struct {
 	CIDR          netip.Prefix `json:"cidr"`
 	NetworkAddr   netip.Addr   `json:"networkAddr"`
-	BroadcastAddr netip.Addr   `json:"broadcastAddr"`
+	BroadcastAddr netip.Addr   `json:"broadcastAddr,omitzero"` // zero when the Network has no Broadcast Address
 	FirstHostIP   netip.Addr   `json:"firstIP"`
 	LastHostIP    netip.Addr   `json:"lastIP"`
 	SubnetMask    netip.Addr   `json:"subnetMask"`
@@ -54,17 +58,35 @@ func NewNetworkFromPrefix(prefix netip.Prefix) Network {
 	// Calculate subnet mask
 	n.SubnetMask = CalculateSubnetMask(prefix.Bits(), prefix.Addr().BitLen())
 
-	// Calculate broadcast address
-	n.BroadcastAddr = CalculateBroadcastAddr(n.NetworkAddr, n.SubnetMask)
+	lastAddr := n.LastAddr()
+	addrBits := prefix.Addr().BitLen()
+	hostBits := addrBits - prefix.Bits()
 
-	// Calculate first and last usable host IPs
-	n.FirstHostIP = n.NetworkAddr.Next()
-	n.LastHostIP = n.BroadcastAddr.Prev()
+	switch {
+	case hostBits <= 1:
+		// Two-address (/31, /127) and single-address (/32, /128) Networks:
+		// every address is a Host Address.
+		n.FirstHostIP = n.NetworkAddr
+		n.LastHostIP = lastAddr
+	case prefix.Addr().Is4():
+		n.BroadcastAddr = lastAddr
+		n.FirstHostIP = n.NetworkAddr.Next()
+		n.LastHostIP = lastAddr.Prev()
+	default:
+		// IPv6 has no Broadcast Address; only the Network Address is excluded.
+		n.FirstHostIP = n.NetworkAddr.Next()
+		n.LastHostIP = lastAddr
+	}
 
-	// Calculate max hosts using big.Int for IPv6 support
-	n.MaxHosts = CalculateMaxHosts(prefix.Addr().BitLen(), prefix.Bits())
+	n.MaxHosts = CalculateMaxHosts(addrBits, prefix.Bits())
 
 	return n
+}
+
+// LastAddr returns the last address of the Network. For IPv4 /30 and shorter
+// this is the Broadcast Address; other Networks have none.
+func (n Network) LastAddr() netip.Addr {
+	return CalculateBroadcastAddr(n.NetworkAddr, n.SubnetMask)
 }
 
 // Split divides this network into subnets of the specified prefix length.
@@ -111,7 +133,7 @@ func GenerateSubnets(prefix netip.Prefix, targetBits int) []Network {
 		subnets = append(subnets, subnet)
 
 		// Move to next subnet's network address
-		currentAddr = AddToAddr(subnet.BroadcastAddr, 1)
+		currentAddr = subnet.LastAddr().Next()
 	}
 
 	return subnets
@@ -154,40 +176,25 @@ func CalculateBroadcastAddr(networkAddr, subnetMask netip.Addr) netip.Addr {
 	return addr
 }
 
-// CalculateMaxHosts returns the number of usable host addresses in a subnet.
+// CalculateMaxHosts returns the Host Count of a Network: 1 for /32 and /128,
+// 2 for /31 and /127, total - 2 for IPv4 /30 and shorter, and total - 1 for
+// IPv6 /126 and shorter, which has no Broadcast Address.
 // Uses big.Int to handle IPv6 networks without overflow.
 func CalculateMaxHosts(addrBits, maskBits int) *big.Int {
 	hostBits := addrBits - maskBits
-	if hostBits <= 0 {
+	if hostBits < 0 {
 		return big.NewInt(0)
 	}
 
-	// 2^hostBits - 2 (subtract network and broadcast addresses)
-	maxHosts := new(big.Int).Exp(big.NewInt(2), big.NewInt(int64(hostBits)), nil)
-	maxHosts.Sub(maxHosts, big.NewInt(2))
-
-	// Don't return negative for /31 or /32 networks
-	if maxHosts.Sign() < 0 {
-		return big.NewInt(0)
+	total := new(big.Int).Lsh(big.NewInt(1), uint(hostBits))
+	switch {
+	case hostBits <= 1:
+		return total
+	case addrBits == 32:
+		// Exclude the Network Address and Broadcast Address.
+		return total.Sub(total, big.NewInt(2))
+	default:
+		// Exclude the Network Address.
+		return total.Sub(total, big.NewInt(1))
 	}
-
-	return maxHosts
-}
-
-// AddToAddr adds n to an IP address, returning the resulting address.
-func AddToAddr(addr netip.Addr, n int) netip.Addr {
-	bytes := addr.AsSlice()
-
-	// Add n to the address bytes (big-endian)
-	carry := n
-	for i := len(bytes) - 1; i >= 0 && carry > 0; i-- {
-		sum := int(bytes[i]) + carry
-		bytes[i] = byte(sum & 0xFF)
-		carry = sum >> 8
-	}
-
-	// Error is safe to ignore: bytes slice comes from addr.AsSlice(),
-	// which is always 4 (IPv4) or 16 (IPv6) bytes from a valid netip.Addr.
-	result, _ := netip.AddrFromSlice(bytes)
-	return result
 }

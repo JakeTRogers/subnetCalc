@@ -119,7 +119,7 @@ When using `--interactive` mode:
 ## Notes / Limitations
 
 - `--subnet-size` will refuse to generate an extremely large number of subnets (currently capped at 1,000,000) to avoid accidental OOM/hangs.
-- IPv6 output is supported, but some concepts (like “broadcast”) are displayed as the last address in the range.
+- Host addresses follow RFC 3021 and RFC 6164: both addresses of a `/31` or `/127` are hosts, and a `/32` or `/128` is its one host. IPv4 `/31` and `/32` show no broadcast address (`—`), and IPv6 output has no broadcast address at all (the `broadcastAddr` JSON key is omitted).
 
 ## Feedback
 

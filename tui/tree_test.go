@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -74,9 +75,9 @@ func TestCreateSubnetNode_IPv6_hostsCapped(t *testing.T) {
 	if node.CIDR().Addr().Is4() {
 		t.Fatalf("expected IPv6 node")
 	}
-	// A /64 network has 2^64 - 2 usable hosts, which fits in uint64
-	// For larger networks (e.g., /32), MaxHosts would exceed uint64 and return max uint
-	expectedHosts := uint(1<<64 - 2)
+	// A /64 network has 2^64 - 1 Host Addresses (IPv6 has no Broadcast Address),
+	// which still fits in uint64. Larger networks (e.g., /32) are capped at max uint.
+	expectedHosts := uint(1<<64 - 1)
 	if node.Hosts() != expectedHosts {
 		t.Fatalf("Hosts = %d, want %d", node.Hosts(), expectedHosts)
 	}
@@ -109,9 +110,108 @@ func TestSubnetNode_Split(t *testing.T) {
 
 func TestSubnetNode_Split_atLimit(t *testing.T) {
 	t.Parallel()
-	node := createSubnetNode(netip.MustParsePrefix("192.168.1.0/30"), nil)
-	if ok := node.Split(); ok {
-		t.Fatalf("Split(/30) = true, want false")
+	for _, cidr := range []string{"192.168.1.1/32", "2001:db8::1/128"} {
+		node := createSubnetNode(netip.MustParsePrefix(cidr), nil)
+		if ok := node.Split(); ok {
+			t.Errorf("Split(%s) = true, want false", cidr)
+		}
+	}
+}
+
+func TestSubnetNode_Split_downToMaxPrefix(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		cidr string
+		want []string // leaves after each successive Split of the first leaf
+	}{
+		{
+			name: "IPv4 /30 to /32",
+			cidr: "10.0.0.0/30",
+			want: []string{"10.0.0.0/31", "10.0.0.2/31", "10.0.0.0/32", "10.0.0.1/32"},
+		},
+		{
+			name: "IPv6 /126 to /128",
+			cidr: "2001:db8::/126",
+			want: []string{"2001:db8::/127", "2001:db8::2/127", "2001:db8::/128", "2001:db8::1/128"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := createSubnetNode(netip.MustParsePrefix(tt.cidr), nil)
+			if !root.Split() {
+				t.Fatalf("Split(%s) = false, want true", root.CIDR())
+			}
+			if !root.Children[0].Split() {
+				t.Fatalf("Split(%s) = false, want true", root.Children[0].CIDR())
+			}
+			got := []string{
+				root.Children[0].CIDR().String(), root.Children[1].CIDR().String(),
+				root.Children[0].Children[0].CIDR().String(), root.Children[0].Children[1].CIDR().String(),
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("node %d = %s, want %s", i, got[i], tt.want[i])
+				}
+			}
+
+			root.Children[0].Join()
+			root.Join()
+			if root.IsSplit || len(root.Children) != 0 || root.CIDR().String() != tt.cidr {
+				t.Errorf("after Join: %s split=%v children=%d, want %s unsplit", root.CIDR(), root.IsSplit, len(root.Children), tt.cidr)
+			}
+		})
+	}
+}
+
+func TestSubnetNode_ExportJSON_broadcastAddr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		cidr          string
+		wantFirstIP   string
+		wantLastIP    string
+		wantHosts     float64
+		wantBroadcast string // empty means the broadcastAddr key is absent
+	}{
+		{name: "IPv4 /30", cidr: "10.0.0.0/30", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.2", wantHosts: 2, wantBroadcast: "10.0.0.3"},
+		{name: "IPv4 /31", cidr: "10.0.0.0/31", wantFirstIP: "10.0.0.0", wantLastIP: "10.0.0.1", wantHosts: 2},
+		{name: "IPv4 /32", cidr: "10.0.0.1/32", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.1", wantHosts: 1},
+		{name: "IPv6 /126", cidr: "2001:db8::/126", wantFirstIP: "2001:db8::1", wantLastIP: "2001:db8::3", wantHosts: 3},
+		{name: "IPv6 /127", cidr: "2001:db8::/127", wantFirstIP: "2001:db8::", wantLastIP: "2001:db8::1", wantHosts: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			node := createSubnetNode(netip.MustParsePrefix(tt.cidr), nil)
+			out, err := node.ExportJSON()
+			if err != nil {
+				t.Fatalf("ExportJSON() error = %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatalf("ExportJSON() is not valid JSON: %v", err)
+			}
+			if got["firstIP"] != tt.wantFirstIP || got["lastIP"] != tt.wantLastIP {
+				t.Errorf("range = %v - %v, want %s - %s", got["firstIP"], got["lastIP"], tt.wantFirstIP, tt.wantLastIP)
+			}
+			if got["hosts"] != tt.wantHosts {
+				t.Errorf("hosts = %v, want %v", got["hosts"], tt.wantHosts)
+			}
+			b, exists := got["broadcastAddr"]
+			switch {
+			case tt.wantBroadcast == "" && exists:
+				t.Errorf("broadcastAddr = %v, want key absent", b)
+			case tt.wantBroadcast != "" && b != tt.wantBroadcast:
+				t.Errorf("broadcastAddr = %v, want %s", b, tt.wantBroadcast)
+			}
+			if strings.Contains(out, "invalid IP") {
+				t.Errorf("ExportJSON() contains %q:\n%s", "invalid IP", out)
+			}
+		})
 	}
 }
 
