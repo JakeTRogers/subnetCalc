@@ -129,14 +129,14 @@ func TestJSONFormatter_FormatNetwork_variations(t *testing.T) {
 	}
 }
 
-func TestJSONFormatter_FormatSubnets_withSplit(t *testing.T) {
+func TestJSONFormatter_FormatSubnets_divided(t *testing.T) {
 	t.Parallel()
 	n, err := subnet.NewNetwork("192.168.1.0/24")
 	if err != nil {
 		t.Fatalf("Failed to create network: %v", err)
 	}
-	if err := n.Split(26); err != nil {
-		t.Fatalf("Failed to split network: %v", err)
+	if err := n.Divide(26); err != nil {
+		t.Fatalf("Failed to divide network: %v", err)
 	}
 
 	f := NewJSONFormatter(true)
@@ -181,10 +181,10 @@ func TestTableFormatter_FormatNetwork_content(t *testing.T) {
 	expectedStrings := []string{
 		"Network:",
 		"192.168.1.0/24",
-		"Host Address Range:",
+		"Host Range:",
 		"Broadcast Address:",
 		"Subnet Mask:",
-		"Maximum Hosts:",
+		"Host Count:",
 	}
 
 	for _, expected := range expectedStrings {
@@ -200,8 +200,8 @@ func TestTableFormatter_FormatSubnets_content(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create network: %v", err)
 	}
-	if err := n.Split(26); err != nil {
-		t.Fatalf("Failed to split network: %v", err)
+	if err := n.Divide(26); err != nil {
+		t.Fatalf("Failed to divide network: %v", err)
 	}
 
 	f := NewTableFormatter(120)
@@ -217,7 +217,8 @@ func TestTableFormatter_FormatSubnets_content(t *testing.T) {
 		"subnets",
 		"Subnet",
 		"Subnet Mask",
-		"Hosts",
+		"Host Range",
+		"Host Count",
 	}
 
 	for _, expected := range expectedStrings {
@@ -261,8 +262,8 @@ func TestTextFormatter_FormatNetwork_content(t *testing.T) {
 	expectedStrings := []string{
 		"Network:",
 		"10.0.0.0/8",
-		"Host Address Range:",
-		"Maximum Hosts:",
+		"Host Range:",
+		"Host Count:",
 	}
 
 	for _, expected := range expectedStrings {
@@ -278,8 +279,8 @@ func TestTextFormatter_FormatSubnets_content(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create network: %v", err)
 	}
-	if err := n.Split(26); err != nil {
-		t.Fatalf("Failed to split network: %v", err)
+	if err := n.Divide(26); err != nil {
+		t.Fatalf("Failed to divide network: %v", err)
 	}
 
 	f := NewTextFormatter()
@@ -315,11 +316,11 @@ func TestToNetworkInfo_conversion(t *testing.T) {
 	if info.BroadcastAddr != "192.168.1.255" {
 		t.Errorf("BroadcastAddr = %v, want 192.168.1.255", info.BroadcastAddr)
 	}
-	if info.MaskBits != 24 {
-		t.Errorf("MaskBits = %v, want 24", info.MaskBits)
+	if info.PrefixLength != 24 {
+		t.Errorf("PrefixLength = %v, want 24", info.PrefixLength)
 	}
-	if info.MaxHosts != "254" {
-		t.Errorf("MaxHosts = %v, want 254", info.MaxHosts)
+	if info.HostCount != "254" {
+		t.Errorf("HostCount = %v, want 254", info.HostCount)
 	}
 }
 
@@ -338,8 +339,8 @@ func TestToSubnetInfo_conversion(t *testing.T) {
 	if info.SubnetMask != "255.255.255.192" {
 		t.Errorf("SubnetMask = %v, want 255.255.255.192", info.SubnetMask)
 	}
-	if info.Hosts != "62" {
-		t.Errorf("Hosts = %v, want 62", info.Hosts)
+	if info.HostCount != "62" {
+		t.Errorf("Hosts = %v, want 62", info.HostCount)
 	}
 }
 
@@ -349,8 +350,8 @@ func TestToSubnetInfoSlice_conversion(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create network: %v", err)
 	}
-	if err := n.Split(26); err != nil {
-		t.Fatalf("Failed to split network: %v", err)
+	if err := n.Divide(26); err != nil {
+		t.Fatalf("Failed to divide network: %v", err)
 	}
 
 	infos := ToSubnetInfoSlice(n.Subnets)
@@ -427,45 +428,45 @@ func TestJSONFormatter_FormatNetwork_largeIPv6(t *testing.T) {
 	}
 }
 
-func TestFormatMaxHosts_variations(t *testing.T) {
+func TestFormatHostCount_variations(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name     string
-		maxHosts *big.Int
-		want     string
+		name      string
+		hostCount *big.Int
+		want      string
 	}{
 		{
-			name:     "Small number",
-			maxHosts: big.NewInt(254),
-			want:     "254",
+			name:      "Small number",
+			hostCount: big.NewInt(254),
+			want:      "254",
 		},
 		{
-			name:     "Thousands",
-			maxHosts: big.NewInt(65534),
-			want:     "65,534",
+			name:      "Thousands",
+			hostCount: big.NewInt(65534),
+			want:      "65,534",
 		},
 		{
-			name:     "Millions",
-			maxHosts: big.NewInt(16777214),
-			want:     "16,777,214",
+			name:      "Millions",
+			hostCount: big.NewInt(16777214),
+			want:      "16,777,214",
 		},
 		{
-			name:     "Zero",
-			maxHosts: big.NewInt(0),
-			want:     "0",
+			name:      "Zero",
+			hostCount: big.NewInt(0),
+			want:      "0",
 		},
 		{
-			name:     "Nil",
-			maxHosts: nil,
-			want:     "0",
+			name:      "Nil",
+			hostCount: nil,
+			want:      "0",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := FormatMaxHosts(tt.maxHosts)
+			got := FormatHostCount(tt.hostCount)
 			if got != tt.want {
-				t.Errorf("FormatMaxHosts() = %v, want %v", got, tt.want)
+				t.Errorf("FormatHostCount() = %v, want %v", got, tt.want)
 			}
 		})
 	}
@@ -474,9 +475,9 @@ func TestFormatMaxHosts_variations(t *testing.T) {
 	t.Run("Large IPv6 number", func(t *testing.T) {
 		// 2^64
 		largeNum := new(big.Int).Exp(big.NewInt(2), big.NewInt(64), nil)
-		got := FormatMaxHosts(largeNum)
+		got := FormatHostCount(largeNum)
 		if got != ">2^64" {
-			t.Errorf("FormatMaxHosts(2^64) = %v, want >2^64", got)
+			t.Errorf("FormatHostCount(2^64) = %v, want >2^64", got)
 		}
 	})
 }
@@ -515,7 +516,7 @@ func TestFormatNumber_variations(t *testing.T) {
 
 func BenchmarkJSONFormatter(b *testing.B) {
 	n, _ := subnet.NewNetwork("10.0.0.0/8")
-	_ = n.Split(16)
+	_ = n.Divide(16)
 	f := NewJSONFormatter(true)
 
 	b.ResetTimer()
@@ -526,11 +527,191 @@ func BenchmarkJSONFormatter(b *testing.B) {
 
 func BenchmarkTableFormatter(b *testing.B) {
 	n, _ := subnet.NewNetwork("192.168.1.0/24")
-	_ = n.Split(26)
+	_ = n.Divide(26)
 	f := NewTableFormatter(120)
 
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		_, _ = f.FormatSubnets(n)
+	}
+}
+
+func TestJSONFormatter_FormatSubnets_broadcastAddr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		cidr          string
+		prefixLength  int
+		wantFirstIP   string
+		wantLastIP    string
+		wantHostCount string
+		wantBroadcast string // empty means the broadcastAddr key is absent
+	}{
+		{name: "IPv4 /30 keeps broadcastAddr", cidr: "10.0.0.0/30", prefixLength: 31, wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.2", wantHostCount: "2", wantBroadcast: "10.0.0.3"},
+		{name: "IPv4 /31 omits broadcastAddr", cidr: "10.0.0.0/31", prefixLength: 32, wantFirstIP: "10.0.0.0", wantLastIP: "10.0.0.1", wantHostCount: "2"},
+		{name: "IPv6 /64 omits broadcastAddr", cidr: "2001:db8::/64", prefixLength: 65, wantFirstIP: "2001:db8::1", wantLastIP: "2001:db8::ffff:ffff:ffff:ffff", wantHostCount: "18,446,744,073,709,551,615"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			n, err := subnet.NewNetwork(tt.cidr)
+			if err != nil {
+				t.Fatalf("NewNetwork() error = %v", err)
+			}
+			if err := n.Divide(tt.prefixLength); err != nil {
+				t.Fatalf("Divide() error = %v", err)
+			}
+
+			output, err := NewJSONFormatter(true).FormatSubnets(n)
+			if err != nil {
+				t.Fatalf("FormatSubnets() error = %v", err)
+			}
+			var result struct {
+				FirstIP  string           `json:"firstIP"`
+				LastIP   string           `json:"lastIP"`
+				MaxHosts string           `json:"maxHosts"`
+				Subnets  []map[string]any `json:"subnets"`
+			}
+			if err := json.Unmarshal([]byte(output), &result); err != nil {
+				t.Fatalf("Output is not valid JSON: %v", err)
+			}
+			var raw map[string]any
+			if err := json.Unmarshal([]byte(output), &raw); err != nil {
+				t.Fatalf("Output is not valid JSON: %v", err)
+			}
+
+			if result.FirstIP != tt.wantFirstIP || result.LastIP != tt.wantLastIP {
+				t.Errorf("host range = %s - %s, want %s - %s", result.FirstIP, result.LastIP, tt.wantFirstIP, tt.wantLastIP)
+			}
+			if result.MaxHosts != tt.wantHostCount {
+				t.Errorf("maxHosts = %s, want %s", result.MaxHosts, tt.wantHostCount)
+			}
+			got, exists := raw["broadcastAddr"]
+			switch {
+			case tt.wantBroadcast == "" && exists:
+				t.Errorf("broadcastAddr = %v, want key absent", got)
+			case tt.wantBroadcast != "" && got != tt.wantBroadcast:
+				t.Errorf("broadcastAddr = %v, want %s", got, tt.wantBroadcast)
+			}
+			for i, s := range result.Subnets {
+				if _, exists := s["broadcastAddr"]; exists {
+					t.Errorf("subnets[%d] has broadcastAddr %v, want key absent", i, s["broadcastAddr"])
+				}
+			}
+			if strings.Contains(output, "invalid IP") {
+				t.Errorf("output contains %q:\n%s", "invalid IP", output)
+			}
+		})
+	}
+}
+
+func TestFormatNetworkSummary_broadcastAddr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		cidr          string
+		wantRange     string
+		wantBroadcast string // empty means no Broadcast Address line
+	}{
+		{name: "IPv4 /30 shows address", cidr: "10.0.0.0/30", wantRange: "10.0.0.1 - 10.0.0.2", wantBroadcast: "10.0.0.3"},
+		{name: "IPv4 /31 shows dash", cidr: "10.0.0.0/31", wantRange: "10.0.0.0 - 10.0.0.1", wantBroadcast: "—"},
+		{name: "IPv4 /32 shows dash", cidr: "10.0.0.1/32", wantRange: "10.0.0.1 - 10.0.0.1", wantBroadcast: "—"},
+		{name: "IPv6 /126 hides line", cidr: "2001:db8::/126", wantRange: "2001:db8::1 - 2001:db8::3"},
+		{name: "IPv6 /128 hides line", cidr: "2001:db8::/128", wantRange: "2001:db8:: - 2001:db8::"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			n, err := subnet.NewNetwork(tt.cidr)
+			if err != nil {
+				t.Fatalf("NewNetwork() error = %v", err)
+			}
+			for _, f := range []Formatter{NewTableFormatter(120), NewTextFormatter()} {
+				output, err := f.FormatNetwork(n)
+				if err != nil {
+					t.Fatalf("FormatNetwork() error = %v", err)
+				}
+				if !strings.Contains(output, tt.wantRange) {
+					t.Errorf("%T output missing host range %q:\n%s", f, tt.wantRange, output)
+				}
+				hasLine := strings.Contains(output, "Broadcast Address:")
+				if tt.wantBroadcast == "" {
+					if hasLine {
+						t.Errorf("%T output has a Broadcast Address line, want none:\n%s", f, output)
+					}
+				} else if !hasLine || !strings.Contains(output, "Broadcast Address: "+tt.wantBroadcast) {
+					t.Errorf("%T output missing Broadcast Address %q:\n%s", f, tt.wantBroadcast, output)
+				}
+				if strings.Contains(output, "invalid IP") {
+					t.Errorf("%T output contains %q:\n%s", f, "invalid IP", output)
+				}
+			}
+		})
+	}
+}
+
+func TestTableFormatter_FormatSubnets_pointToPoint(t *testing.T) {
+	t.Parallel()
+	n, err := subnet.NewNetwork("10.0.0.0/29")
+	if err != nil {
+		t.Fatalf("NewNetwork() error = %v", err)
+	}
+	if err := n.Divide(31); err != nil {
+		t.Fatalf("Divide() error = %v", err)
+	}
+
+	output, err := NewTableFormatter(120).FormatSubnets(n)
+	if err != nil {
+		t.Fatalf("FormatSubnets() error = %v", err)
+	}
+
+	lines := strings.Split(output, "\n")
+	for _, want := range []string{"10.0.0.0 - 10.0.0.1", "10.0.0.2 - 10.0.0.3", "10.0.0.4 - 10.0.0.5", "10.0.0.6 - 10.0.0.7"} {
+		var row string
+		for _, l := range lines {
+			if strings.Contains(l, want) {
+				row = l
+			}
+		}
+		if row == "" {
+			t.Errorf("no row with host range %q:\n%s", want, output)
+			continue
+		}
+		if fields := strings.Fields(row); !strings.Contains(row, "—") || fields[len(fields)-2] != "2" {
+			t.Errorf("row %q: want Broadcast — and Hosts 2", row)
+		}
+	}
+	if !strings.Contains(output, "Broadcast") {
+		t.Errorf("IPv4 table lost its Broadcast column:\n%s", output)
+	}
+	if strings.Contains(output, "invalid IP") {
+		t.Errorf("output contains %q:\n%s", "invalid IP", output)
+	}
+}
+
+func TestTableFormatter_FormatSubnets_IPv6NoBroadcastColumn(t *testing.T) {
+	t.Parallel()
+	n, err := subnet.NewNetwork("2001:db8::/125")
+	if err != nil {
+		t.Fatalf("NewNetwork() error = %v", err)
+	}
+	if err := n.Divide(127); err != nil {
+		t.Fatalf("Divide() error = %v", err)
+	}
+
+	output, err := NewTableFormatter(120).FormatSubnets(n)
+	if err != nil {
+		t.Fatalf("FormatSubnets() error = %v", err)
+	}
+	if strings.Contains(output, "Broadcast") {
+		t.Errorf("IPv6 table has a Broadcast column:\n%s", output)
+	}
+	if !strings.Contains(output, "2001:db8::2 - 2001:db8::3") {
+		t.Errorf("missing host range for 2001:db8::2/127:\n%s", output)
+	}
+	if strings.Contains(output, "invalid IP") {
+		t.Errorf("output contains %q:\n%s", "invalid IP", output)
 	}
 }

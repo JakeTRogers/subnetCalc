@@ -5,54 +5,74 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/JakeTRogers/subnetCalc/subnet"
 )
 
 func TestNewModel_variations(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
-		name       string
-		cidr       string
-		targetBits int
-		wantErr    bool
-		wantRows   int
+		name         string
+		cidr         string
+		prefixLength int
+		wantErr      bool
+		wantRows     int
 	}{
 		{
-			name:       "Valid /24 no split",
-			cidr:       "192.168.1.0/24",
-			targetBits: 0,
-			wantErr:    false,
-			wantRows:   1,
+			name:         "Valid /24 undivided",
+			cidr:         "192.168.1.0/24",
+			prefixLength: 0,
+			wantErr:      false,
+			wantRows:     1,
 		},
 		{
-			name:       "Valid /24 split to /26",
-			cidr:       "192.168.1.0/24",
-			targetBits: 26,
-			wantErr:    false,
-			wantRows:   4,
+			name:         "Valid /24 divided into /26",
+			cidr:         "192.168.1.0/24",
+			prefixLength: 26,
+			wantErr:      false,
+			wantRows:     4,
 		},
 		{
-			name:       "Invalid CIDR",
-			cidr:       "invalid",
-			targetBits: 0,
-			wantErr:    true,
+			name:         "Invalid CIDR",
+			cidr:         "invalid",
+			prefixLength: 0,
+			wantErr:      true,
 		},
 		{
-			name:       "Invalid target bits (too small)",
-			cidr:       "192.168.1.0/24",
-			targetBits: 20,
-			wantErr:    true,
+			name:         "Invalid target bits (too small)",
+			cidr:         "192.168.1.0/24",
+			prefixLength: 20,
+			wantErr:      true,
 		},
 		{
-			name:       "Invalid target bits (too large)",
-			cidr:       "192.168.1.0/24",
-			targetBits: 31,
-			wantErr:    true,
+			name:         "Valid /24 divided into /32",
+			cidr:         "10.0.0.0/24",
+			prefixLength: 32,
+			wantRows:     256,
+		},
+		{
+			name:         "Valid IPv6 /120 divided into /128",
+			cidr:         "2001:db8::/120",
+			prefixLength: 128,
+			wantRows:     256,
+		},
+		{
+			name:         "Invalid target bits (beyond IPv4 maximum)",
+			cidr:         "192.168.1.0/24",
+			prefixLength: 33,
+			wantErr:      true,
+		},
+		{
+			name:         "Invalid target bits (beyond IPv6 maximum)",
+			cidr:         "2001:db8::/64",
+			prefixLength: 129,
+			wantErr:      true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			model, err := NewModel(tt.cidr, tt.targetBits)
+			model, err := NewModel(tt.cidr, tt.prefixLength)
 
 			if (err != nil) != tt.wantErr {
 				t.Errorf("NewModel() error = %v, wantErr %v", err, tt.wantErr)
@@ -101,7 +121,7 @@ func TestModel_updateRows(t *testing.T) {
 	}
 }
 
-func TestModel_getMaxBits(t *testing.T) {
+func TestModel_getLongestPrefixLength_afterSplit(t *testing.T) {
 	t.Parallel()
 	model, err := NewModel("192.168.0.0/24", 0)
 	if err != nil {
@@ -109,16 +129,16 @@ func TestModel_getMaxBits(t *testing.T) {
 	}
 
 	// Initially /24
-	if model.getMaxBits() != 24 {
-		t.Errorf("Initial maxBits = %d, want 24", model.getMaxBits())
+	if model.getLongestPrefixLength() != 24 {
+		t.Errorf("Initial getLongestPrefixLength() = %d, want 24", model.getLongestPrefixLength())
 	}
 
 	// Split to create /25s
 	model.root.Split()
 	model.updateRows()
 
-	if model.getMaxBits() != 25 {
-		t.Errorf("After split maxBits = %d, want 25", model.getMaxBits())
+	if model.getLongestPrefixLength() != 25 {
+		t.Errorf("After split getLongestPrefixLength() = %d, want 25", model.getLongestPrefixLength())
 	}
 }
 
@@ -282,8 +302,8 @@ func TestModel_calculateColumnWidths_IPv4(t *testing.T) {
 	if widths.rangeCol < 1 {
 		t.Error("rangeCol width should be positive")
 	}
-	if widths.hosts < 1 {
-		t.Error("hosts width should be positive")
+	if widths.hostCount < 1 {
+		t.Error("Host Count width should be positive")
 	}
 }
 
@@ -483,7 +503,7 @@ func TestModel_handleKeyPress_join(t *testing.T) {
 	// Move to first child
 	model.cursor = 0
 
-	// Join should collapse to parent
+	// Join should rejoin the Subnets into their Supernet
 	joinMsg := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}
 	newModel, _ := model.handleKeyPress(joinMsg)
 	updated := newModel.(Model)
@@ -797,7 +817,7 @@ func TestModel_undoStackCap(t *testing.T) {
 
 func TestModel_handleKeyPress_joinUndo(t *testing.T) {
 	t.Parallel()
-	model, err := NewModel("192.168.0.0/24", 25) // Start pre-split to /25
+	model, err := NewModel("192.168.0.0/24", 25) // Start divided into /25 Subnets
 	if err != nil {
 		t.Fatalf("NewModel() error = %v", err)
 	}
@@ -824,5 +844,69 @@ func TestModel_handleKeyPress_joinUndo(t *testing.T) {
 	// Should be back to 2 rows
 	if len(afterUndo.rows) != 2 {
 		t.Errorf("rows after undo join = %d, want 2", len(afterUndo.rows))
+	}
+}
+
+func TestNewModel_subnetLimit(t *testing.T) {
+	t.Parallel()
+	_, err := NewModel("2001:db8::/64", 128)
+	if err == nil {
+		t.Fatal("NewModel(2001:db8::/64, 128) error = nil, want subnet limit error")
+	}
+	if !strings.Contains(err.Error(), "limit") {
+		t.Errorf("NewModel() error = %q, want it to mention the subnet limit", err)
+	}
+}
+
+func TestNewModel_subnetLimitMatchesNetworkDivide(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		cidr         string
+		prefixLength int
+	}{
+		{"10.0.0.0/8", 30},
+		{"2001:db8::/64", 128},
+	}
+	for _, tt := range tests {
+		t.Run(tt.cidr, func(t *testing.T) {
+			t.Parallel()
+			n, err := subnet.NewNetwork(tt.cidr)
+			if err != nil {
+				t.Fatalf("NewNetwork(%q) error = %v", tt.cidr, err)
+			}
+			wantErr := n.Divide(tt.prefixLength)
+			if wantErr == nil {
+				t.Fatalf("Network.Divide(%d) error = nil, want subnet limit error", tt.prefixLength)
+			}
+			_, err = NewModel(tt.cidr, tt.prefixLength)
+			if err == nil || err.Error() != wantErr.Error() {
+				t.Errorf("NewModel(%q, %d) error = %v, want %q", tt.cidr, tt.prefixLength, err, wantErr)
+			}
+		})
+	}
+}
+
+func TestModel_handleKeyPress_splitToMaxPrefix(t *testing.T) {
+	t.Parallel()
+	model, err := NewModel("10.0.0.0/30", 0)
+	if err != nil {
+		t.Fatalf("NewModel() error = %v", err)
+	}
+	model.width, model.height = 120, 40
+
+	split := tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}}
+	var m tea.Model = model
+	wantRows := []int{2, 3, 3} // /30 -> two /31s -> /32,/32,/31 -> /32 cannot split
+	for i, want := range wantRows {
+		m, _ = m.(Model).handleKeyPress(split)
+		if got := len(m.(Model).rows); got != want {
+			t.Fatalf("after split %d: rows = %d, want %d", i+1, got, want)
+		}
+	}
+	if got := m.(Model).rows[0].CIDR().String(); got != "10.0.0.0/32" {
+		t.Errorf("rows[0] = %s, want 10.0.0.0/32", got)
+	}
+	if view := m.(Model).View(); strings.Contains(view, "invalid IP") {
+		t.Errorf("View() contains %q:\n%s", "invalid IP", view)
 	}
 }

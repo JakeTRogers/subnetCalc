@@ -20,13 +20,13 @@ func NewJSONFormatter(indent bool) *JSONFormatter {
 // jsonNetwork is the JSON representation of a network.
 type jsonNetwork struct {
 	CIDR          string        `json:"cidr"`
-	FirstIP       string        `json:"firstIP"`
-	LastIP        string        `json:"lastIP"`
+	FirstHostAddr string        `json:"firstIP"`
+	LastHostAddr  string        `json:"lastIP"`
 	NetworkAddr   string        `json:"networkAddr"`
-	BroadcastAddr string        `json:"broadcastAddr"`
+	BroadcastAddr string        `json:"broadcastAddr,omitempty"`
 	SubnetMask    string        `json:"subnetMask"`
-	MaskBits      int           `json:"maskBits"`
-	MaxHosts      string        `json:"maxHosts"`
+	PrefixLength  int           `json:"maskBits"`
+	HostCount     string        `json:"maxHosts"`
 	Subnets       []jsonNetwork `json:"subnets,omitempty"`
 }
 
@@ -34,13 +34,16 @@ type jsonNetwork struct {
 func toJSONNetwork(n subnet.Network) jsonNetwork {
 	jn := jsonNetwork{
 		CIDR:          n.CIDR.String(),
-		FirstIP:       n.FirstHostIP.String(),
-		LastIP:        n.LastHostIP.String(),
+		FirstHostAddr: n.FirstHostAddr.String(),
+		LastHostAddr:  n.LastHostAddr.String(),
 		NetworkAddr:   n.NetworkAddr.String(),
-		BroadcastAddr: n.BroadcastAddr.String(),
 		SubnetMask:    n.SubnetMask.String(),
-		MaskBits:      n.MaskBits,
-		MaxHosts:      FormatMaxHosts(n.MaxHosts),
+		PrefixLength:  n.PrefixLength,
+		HostCount:     FormatHostCount(n.HostCount),
+	}
+
+	if n.BroadcastAddr.IsValid() {
+		jn.BroadcastAddr = n.BroadcastAddr.String()
 	}
 
 	if len(n.Subnets) > 0 {

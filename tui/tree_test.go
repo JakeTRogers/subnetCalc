@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"net/netip"
+	"strings"
 	"testing"
 )
 
@@ -15,7 +16,7 @@ func TestCreateSubnetNode_IPv4_variations(t *testing.T) {
 		wantLastIP    string
 		wantBroadcast string
 		wantMask      string
-		wantHosts     uint
+		wantHostCount uint
 	}{
 		{
 			name:          "IPv4 /24",
@@ -24,7 +25,7 @@ func TestCreateSubnetNode_IPv4_variations(t *testing.T) {
 			wantLastIP:    "192.168.1.254",
 			wantBroadcast: "192.168.1.255",
 			wantMask:      "255.255.255.0",
-			wantHosts:     254,
+			wantHostCount: 254,
 		},
 		{
 			name:          "IPv4 /25",
@@ -33,7 +34,7 @@ func TestCreateSubnetNode_IPv4_variations(t *testing.T) {
 			wantLastIP:    "10.0.0.126",
 			wantBroadcast: "10.0.0.127",
 			wantMask:      "255.255.255.128",
-			wantHosts:     126,
+			wantHostCount: 126,
 		},
 		{
 			name:          "IPv4 /30",
@@ -42,18 +43,18 @@ func TestCreateSubnetNode_IPv4_variations(t *testing.T) {
 			wantLastIP:    "172.16.0.2",
 			wantBroadcast: "172.16.0.3",
 			wantMask:      "255.255.255.252",
-			wantHosts:     2,
+			wantHostCount: 2,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			node := createSubnetNode(netip.MustParsePrefix(tt.cidr), nil)
-			if got := node.FirstIP().String(); got != tt.wantFirstIP {
-				t.Fatalf("FirstIP = %s, want %s", got, tt.wantFirstIP)
+			if got := node.FirstHostAddr().String(); got != tt.wantFirstIP {
+				t.Fatalf("FirstHostAddr = %s, want %s", got, tt.wantFirstIP)
 			}
-			if got := node.LastIP().String(); got != tt.wantLastIP {
-				t.Fatalf("LastIP = %s, want %s", got, tt.wantLastIP)
+			if got := node.LastHostAddr().String(); got != tt.wantLastIP {
+				t.Fatalf("LastHostAddr = %s, want %s", got, tt.wantLastIP)
 			}
 			if got := node.BroadcastAddr().String(); got != tt.wantBroadcast {
 				t.Fatalf("BroadcastAddr = %s, want %s", got, tt.wantBroadcast)
@@ -61,8 +62,8 @@ func TestCreateSubnetNode_IPv4_variations(t *testing.T) {
 			if got := node.SubnetMask().String(); got != tt.wantMask {
 				t.Fatalf("SubnetMask = %s, want %s", got, tt.wantMask)
 			}
-			if got := node.Hosts(); got != tt.wantHosts {
-				t.Fatalf("Hosts = %d, want %d", got, tt.wantHosts)
+			if got := node.HostCount(); got != tt.wantHostCount {
+				t.Fatalf("HostCount = %d, want %d", got, tt.wantHostCount)
 			}
 		})
 	}
@@ -74,11 +75,11 @@ func TestCreateSubnetNode_IPv6_hostsCapped(t *testing.T) {
 	if node.CIDR().Addr().Is4() {
 		t.Fatalf("expected IPv6 node")
 	}
-	// A /64 network has 2^64 - 2 usable hosts, which fits in uint64
-	// For larger networks (e.g., /32), MaxHosts would exceed uint64 and return max uint
-	expectedHosts := uint(1<<64 - 2)
-	if node.Hosts() != expectedHosts {
-		t.Fatalf("Hosts = %d, want %d", node.Hosts(), expectedHosts)
+	// A /64 network has 2^64 - 1 Host Addresses (IPv6 has no Broadcast Address),
+	// which still fits in uint64. Larger networks (e.g., /32) are capped at max uint.
+	expectedHosts := uint(1<<64 - 1)
+	if node.HostCount() != expectedHosts {
+		t.Fatalf("HostCount = %d, want %d", node.HostCount(), expectedHosts)
 	}
 }
 
@@ -109,9 +110,108 @@ func TestSubnetNode_Split(t *testing.T) {
 
 func TestSubnetNode_Split_atLimit(t *testing.T) {
 	t.Parallel()
-	node := createSubnetNode(netip.MustParsePrefix("192.168.1.0/30"), nil)
-	if ok := node.Split(); ok {
-		t.Fatalf("Split(/30) = true, want false")
+	for _, cidr := range []string{"192.168.1.1/32", "2001:db8::1/128"} {
+		node := createSubnetNode(netip.MustParsePrefix(cidr), nil)
+		if ok := node.Split(); ok {
+			t.Errorf("Split(%s) = true, want false", cidr)
+		}
+	}
+}
+
+func TestSubnetNode_Split_downToMaxPrefix(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		cidr string
+		want []string // leaves after each successive Split of the first leaf
+	}{
+		{
+			name: "IPv4 /30 to /32",
+			cidr: "10.0.0.0/30",
+			want: []string{"10.0.0.0/31", "10.0.0.2/31", "10.0.0.0/32", "10.0.0.1/32"},
+		},
+		{
+			name: "IPv6 /126 to /128",
+			cidr: "2001:db8::/126",
+			want: []string{"2001:db8::/127", "2001:db8::2/127", "2001:db8::/128", "2001:db8::1/128"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			root := createSubnetNode(netip.MustParsePrefix(tt.cidr), nil)
+			if !root.Split() {
+				t.Fatalf("Split(%s) = false, want true", root.CIDR())
+			}
+			if !root.Children[0].Split() {
+				t.Fatalf("Split(%s) = false, want true", root.Children[0].CIDR())
+			}
+			got := []string{
+				root.Children[0].CIDR().String(), root.Children[1].CIDR().String(),
+				root.Children[0].Children[0].CIDR().String(), root.Children[0].Children[1].CIDR().String(),
+			}
+			for i := range tt.want {
+				if got[i] != tt.want[i] {
+					t.Errorf("node %d = %s, want %s", i, got[i], tt.want[i])
+				}
+			}
+
+			root.Children[0].Join()
+			root.Join()
+			if root.IsSplit || len(root.Children) != 0 || root.CIDR().String() != tt.cidr {
+				t.Errorf("after Join: %s split=%v children=%d, want %s unsplit", root.CIDR(), root.IsSplit, len(root.Children), tt.cidr)
+			}
+		})
+	}
+}
+
+func TestSubnetNode_ExportJSON_broadcastAddr(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name          string
+		cidr          string
+		wantFirstIP   string
+		wantLastIP    string
+		wantHostCount float64
+		wantBroadcast string // empty means the broadcastAddr key is absent
+	}{
+		{name: "IPv4 /30", cidr: "10.0.0.0/30", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.2", wantHostCount: 2, wantBroadcast: "10.0.0.3"},
+		{name: "IPv4 /31", cidr: "10.0.0.0/31", wantFirstIP: "10.0.0.0", wantLastIP: "10.0.0.1", wantHostCount: 2},
+		{name: "IPv4 /32", cidr: "10.0.0.1/32", wantFirstIP: "10.0.0.1", wantLastIP: "10.0.0.1", wantHostCount: 1},
+		{name: "IPv6 /126", cidr: "2001:db8::/126", wantFirstIP: "2001:db8::1", wantLastIP: "2001:db8::3", wantHostCount: 3},
+		{name: "IPv6 /127", cidr: "2001:db8::/127", wantFirstIP: "2001:db8::", wantLastIP: "2001:db8::1", wantHostCount: 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			node := createSubnetNode(netip.MustParsePrefix(tt.cidr), nil)
+			out, err := node.ExportJSON()
+			if err != nil {
+				t.Fatalf("ExportJSON() error = %v", err)
+			}
+			var got map[string]any
+			if err := json.Unmarshal([]byte(out), &got); err != nil {
+				t.Fatalf("ExportJSON() is not valid JSON: %v", err)
+			}
+			if got["firstIP"] != tt.wantFirstIP || got["lastIP"] != tt.wantLastIP {
+				t.Errorf("range = %v - %v, want %s - %s", got["firstIP"], got["lastIP"], tt.wantFirstIP, tt.wantLastIP)
+			}
+			if got["hosts"] != tt.wantHostCount {
+				t.Errorf("hosts = %v, want %v", got["hosts"], tt.wantHostCount)
+			}
+			b, exists := got["broadcastAddr"]
+			switch {
+			case tt.wantBroadcast == "" && exists:
+				t.Errorf("broadcastAddr = %v, want key absent", b)
+			case tt.wantBroadcast != "" && b != tt.wantBroadcast:
+				t.Errorf("broadcastAddr = %v, want %s", b, tt.wantBroadcast)
+			}
+			if strings.Contains(out, "invalid IP") {
+				t.Errorf("ExportJSON() contains %q:\n%s", "invalid IP", out)
+			}
+		})
 	}
 }
 
@@ -130,10 +230,10 @@ func TestSubnetNode_Join(t *testing.T) {
 	}
 }
 
-func TestSubnetNode_SplitToDepth_collectLeaves(t *testing.T) {
+func TestSubnetNode_Divide_collectLeaves(t *testing.T) {
 	t.Parallel()
 	node := createSubnetNode(netip.MustParsePrefix("192.168.0.0/24"), nil)
-	node.SplitToDepth(26)
+	node.Divide(26)
 
 	var leaves []*SubnetNode
 	collectLeaves(node, &leaves)
@@ -154,7 +254,7 @@ func TestSubnetNode_SplitToDepth_collectLeaves(t *testing.T) {
 	}
 }
 
-func TestGetAncestorAtDepth_variations(t *testing.T) {
+func TestGetAncestorAtPrefixLength_variations(t *testing.T) {
 	t.Parallel()
 	root := createSubnetNode(netip.MustParsePrefix("192.168.0.0/24"), nil)
 	root.Split()                 // /25
@@ -166,18 +266,18 @@ func TestGetAncestorAtDepth_variations(t *testing.T) {
 	}
 
 	tests := []struct {
-		name       string
-		targetBits int
-		wantBits   int
+		name         string
+		prefixLength int
+		wantBits     int
 	}{
-		{name: "self", targetBits: 26, wantBits: 26},
-		{name: "parent", targetBits: 25, wantBits: 25},
-		{name: "root", targetBits: 24, wantBits: 24},
+		{name: "self", prefixLength: 26, wantBits: 26},
+		{name: "parent", prefixLength: 25, wantBits: 25},
+		{name: "root", prefixLength: 24, wantBits: 24},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			anc := getAncestorAtDepth(leaf, tt.targetBits)
+			anc := getAncestorAtPrefixLength(leaf, tt.prefixLength)
 			if anc == nil {
 				t.Fatalf("ancestor is nil")
 			}
@@ -203,7 +303,7 @@ func TestSubnetNode_ExportJSON(t *testing.T) {
 	if exported.CIDR != "192.168.1.0/24" {
 		t.Fatalf("exported CIDR = %q, want %q", exported.CIDR, "192.168.1.0/24")
 	}
-	if exported.FirstIP == "" || exported.LastIP == "" {
+	if exported.FirstHostAddr == "" || exported.LastHostAddr == "" {
 		t.Fatalf("exported first/last IP should not be empty")
 	}
 }
@@ -236,21 +336,21 @@ func TestSubnetNode_ExportJSON_withChildren(t *testing.T) {
 	}
 }
 
-func TestGetAncestorAtDepth_nilNode(t *testing.T) {
+func TestGetAncestorAtPrefixLength_nilNode(t *testing.T) {
 	t.Parallel()
-	result := getAncestorAtDepth(nil, 24)
+	result := getAncestorAtPrefixLength(nil, 24)
 	if result != nil {
-		t.Error("getAncestorAtDepth(nil, ...) should return nil")
+		t.Error("getAncestorAtPrefixLength(nil, ...) should return nil")
 	}
 }
 
-func TestGetAncestorAtDepth_notFound(t *testing.T) {
+func TestGetAncestorAtPrefixLength_notFound(t *testing.T) {
 	t.Parallel()
 	// Create node at /26, try to find ancestor at /20 (doesn't exist)
 	node := createSubnetNode(netip.MustParsePrefix("192.168.0.0/26"), nil)
-	result := getAncestorAtDepth(node, 20)
+	result := getAncestorAtPrefixLength(node, 20)
 	if result != nil {
-		t.Error("getAncestorAtDepth for non-existent ancestor should return nil")
+		t.Error("getAncestorAtPrefixLength for non-existent ancestor should return nil")
 	}
 }
 
@@ -273,26 +373,26 @@ func TestCollectLeaves_singleNode(t *testing.T) {
 	}
 }
 
-func TestSplitToDepth_alreadyAtDepth(t *testing.T) {
+func TestSubnetNode_Divide_shorterPrefixLength(t *testing.T) {
 	t.Parallel()
 	node := createSubnetNode(netip.MustParsePrefix("192.168.0.0/26"), nil)
-	// Try to split to depth that's less than current
-	node.SplitToDepth(24)
+	// Try to divide to a Prefix Length shorter than the current one
+	node.Divide(24)
 
 	// Node should remain unsplit
 	if node.IsSplit {
-		t.Error("SplitToDepth to shallower depth should not split")
+		t.Error("Divide to a shorter Prefix Length should not split")
 	}
 }
 
-func TestSplitToDepth_exactDepth(t *testing.T) {
+func TestSubnetNode_Divide_samePrefixLength(t *testing.T) {
 	t.Parallel()
 	node := createSubnetNode(netip.MustParsePrefix("192.168.0.0/24"), nil)
-	node.SplitToDepth(24)
+	node.Divide(24)
 
-	// Node should remain unsplit (already at target depth)
+	// Node should remain unsplit (already at the target Prefix Length)
 	if node.IsSplit {
-		t.Error("SplitToDepth to same depth should not split")
+		t.Error("Divide to the same Prefix Length should not split")
 	}
 }
 
@@ -300,7 +400,7 @@ func TestSubnetNode_Hosts_largeIPv6(t *testing.T) {
 	t.Parallel()
 	// /32 IPv6 has 2^96 hosts, which exceeds uint64
 	node := createSubnetNode(netip.MustParsePrefix("2001:db8::/32"), nil)
-	hosts := node.Hosts()
+	hosts := node.HostCount()
 
 	// Should return max uint since hosts exceed uint64
 	maxUint := ^uint(0)
@@ -422,11 +522,11 @@ func TestSubnetNode_DeepCopy_networkValues(t *testing.T) {
 	copied := original.DeepCopy(nil)
 
 	// Verify all Network fields are correctly copied
-	if copied.FirstIP() != original.FirstIP() {
-		t.Errorf("FirstIP = %s, want %s", copied.FirstIP(), original.FirstIP())
+	if copied.FirstHostAddr() != original.FirstHostAddr() {
+		t.Errorf("FirstHostAddr = %s, want %s", copied.FirstHostAddr(), original.FirstHostAddr())
 	}
-	if copied.LastIP() != original.LastIP() {
-		t.Errorf("LastIP = %s, want %s", copied.LastIP(), original.LastIP())
+	if copied.LastHostAddr() != original.LastHostAddr() {
+		t.Errorf("LastHostAddr = %s, want %s", copied.LastHostAddr(), original.LastHostAddr())
 	}
 	if copied.BroadcastAddr() != original.BroadcastAddr() {
 		t.Errorf("BroadcastAddr = %s, want %s", copied.BroadcastAddr(), original.BroadcastAddr())
@@ -434,8 +534,8 @@ func TestSubnetNode_DeepCopy_networkValues(t *testing.T) {
 	if copied.SubnetMask() != original.SubnetMask() {
 		t.Errorf("SubnetMask = %s, want %s", copied.SubnetMask(), original.SubnetMask())
 	}
-	if copied.Hosts() != original.Hosts() {
-		t.Errorf("Hosts = %d, want %d", copied.Hosts(), original.Hosts())
+	if copied.HostCount() != original.HostCount() {
+		t.Errorf("HostCount = %d, want %d", copied.HostCount(), original.HostCount())
 	}
 
 	// Verify children's Network values too

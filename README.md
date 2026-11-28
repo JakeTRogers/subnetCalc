@@ -4,17 +4,18 @@
 
 This is a Go CLI utility (built with [Cobra](https://github.com/spf13/cobra)) to calculate network information from a CIDR.
 
-It can also split a “supernet” into smaller subnets and render the result either as a styled table or JSON. There is also an optional interactive TUI for splitting/joining subnets.
+It can also divide a Supernet (the Network you give it) into all Subnets of a target Prefix Length and render the result either as a styled table or JSON. There is also an optional interactive TUI for splitting and joining Subnets.
 
-IPv4 is the primary target. IPv6 works for basic calculations/output, but deeper functionality (especially around very large splits) is intentionally limited.
+IPv4 is the primary target. IPv6 works for basic calculations/output, but deeper functionality (especially around dividing into very many Subnets) is intentionally limited.
 
 ## Usage
 
-`subnetCalc <ip address>/<subnet mask>`
+`subnetCalc <ip address>/<prefix length>`
 
 ### Flags
 
-- `--subnet-size`, `-s` — split the input network into subnets of this prefix length
+- `--prefix-length` — divide the input Network into Subnets of this Prefix Length
+- `--subnet-size`, `-s` — alias of `--prefix-length`; if both are given, they must match
 - `--json`, `-j` — output JSON
 - `--interactive`, `-i` — launch the interactive TUI (mutually exclusive with `--json`)
 - `--verbose`, `-v` — increase verbosity (repeat for more)
@@ -29,8 +30,8 @@ When using `--interactive` mode:
 - `→/l` — scroll split columns right
 - `pgup` — page up through rows
 - `pgdn` — page down through rows
-- `s` — split selected subnet
-- `x` — join selected subnet with sibling
+- `s` — split the selected Subnet in half
+- `x` — join the selected Subnet with its sibling
 - `u` — undo last split/join operation
 - `r` — redo last undone operation
 - `e` — export tree as JSON
@@ -50,26 +51,26 @@ When using `--interactive` mode:
 
 ```text
                Network: 10.12.32.0/19
-    Host Address Range: 10.12.32.1 - 10.12.63.254
+            Host Range: 10.12.32.1 - 10.12.63.254
      Broadcast Address: 10.12.63.255
            Subnet Mask: 255.255.224.0
-         Maximum Hosts: 8,190
+            Host Count: 8,190
 ```
 
 ### List /27 Subnets Contained in a /25 Network
 
-`subnetCalc 192.168.10.0/25 --subnet-size 27`
+`subnetCalc 192.168.10.0/25 --prefix-length 27`
 
 ```text
                Network: 192.168.10.0/25
-    Host Address Range: 192.168.10.1 - 192.168.10.126
+            Host Range: 192.168.10.1 - 192.168.10.126
      Broadcast Address: 192.168.10.127
            Subnet Mask: 255.255.255.128
-         Maximum Hosts: 126
+            Host Count: 126
 
   192.168.10.0/25 contains 4 /27 subnets:
 ╭──────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ #   Subnet              Subnet Mask     Assignable Range              Broadcast       Hosts      │
+│ #   Subnet              Subnet Mask     Host Range                    Broadcast       Host Count │
 │1   192.168.10.0/27     255.255.255.224 192.168.10.1 - 192.168.10.30  192.168.10.31   30          │
 │2   192.168.10.32/27    255.255.255.224 192.168.10.33 - 192.168.10.62 192.168.10.63   30          │
 │3   192.168.10.64/27    255.255.255.224 192.168.10.65 - 192.168.10.94 192.168.10.95   30          │
@@ -79,7 +80,7 @@ When using `--interactive` mode:
 
 ### List /20 Subnets Contained in a /19 Network in JSON Format
 
-`subnetCalc 10.12.34.56/19 --subnet-size 20 --json`
+`subnetCalc 10.12.34.56/19 --prefix-length 20 --json`
 
 ```json
 {
@@ -118,8 +119,9 @@ When using `--interactive` mode:
 
 ## Notes / Limitations
 
-- `--subnet-size` will refuse to generate an extremely large number of subnets (currently capped at 1,000,000) to avoid accidental OOM/hangs.
-- IPv6 output is supported, but some concepts (like “broadcast”) are displayed as the last address in the range.
+- `--prefix-length` will refuse to divide a Network into an extremely large number of Subnets (currently capped at 1,000,000) to avoid accidental OOM/hangs.
+- Host Addresses follow RFC 3021 and RFC 6164: both addresses of a `/31` or `/127` are Host Addresses, and a `/32` or `/128` is its one Host Address. IPv4 `/31` and `/32` show no Broadcast Address (`—`), and IPv6 output has no Broadcast Address at all (the `broadcastAddr` JSON key is omitted).
+- JSON keys keep their original names: `firstIP` and `lastIP` are the Host Range, `maskBits` is the Prefix Length, and `maxHosts` is the Host Count.
 
 ## Feedback
 

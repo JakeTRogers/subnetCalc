@@ -16,13 +16,10 @@ import (
 
 	"github.com/JakeTRogers/subnetCalc/formatter"
 	"github.com/JakeTRogers/subnetCalc/internal/ui"
+	"github.com/JakeTRogers/subnetCalc/subnet"
 )
 
 const (
-	// MaxSplitDepth is the maximum prefix length for subnet splitting (e.g., /30).
-	// Splitting beyond this depth is not allowed as /31 and /32 networks have no usable hosts.
-	MaxSplitDepth = 30
-
 	// maxHistorySize is the maximum number of undo/redo entries to keep.
 	// Oldest entries are dropped when this limit is exceeded.
 	maxHistorySize = 50
@@ -41,25 +38,26 @@ type historyEntry struct {
 // It maintains the subnet tree state, cursor position, viewport dimensions,
 // and UI components like help and status messages.
 type Model struct {
-	root           *SubnetNode    // Root of the subnet tree
-	rows           []*SubnetNode  // Flattened list of visible leaf nodes
-	cursor         int            // Current row selection
-	width          int            // Terminal width
-	height         int            // Terminal height
-	maxSplitDepth  int            // Maximum prefix length (e.g., 30 for /30)
-	initialPrefix  int            // The starting prefix length
-	scrollOffset   int            // Horizontal scroll offset for split columns
-	verticalScroll int            // Vertical scroll offset for rows
-	help           help.Model     // Help component
-	keys           keyMap         // Key bindings
-	statusMsg      string         // Status message to display
-	undoStack      []historyEntry // Stack of previous states for undo
-	redoStack      []historyEntry // Stack of undone states for redo
+	root            *SubnetNode    // Root of the subnet tree
+	rows            []*SubnetNode  // Flattened list of visible leaf nodes
+	cursor          int            // Current row selection
+	width           int            // Terminal width
+	height          int            // Terminal height
+	maxPrefixLength int            // Longest Prefix Length of the address family (32 or 128)
+	initialPrefix   int            // The starting prefix length
+	scrollOffset    int            // Horizontal scroll offset for split columns
+	verticalScroll  int            // Vertical scroll offset for rows
+	help            help.Model     // Help component
+	keys            keyMap         // Key bindings
+	statusMsg       string         // Status message to display
+	undoStack       []historyEntry // Stack of previous states for undo
+	redoStack       []historyEntry // Stack of undone states for redo
 }
 
 // NewModel creates a new TUI model from a CIDR string.
-// Optional targetBits parameter specifies initial split depth (0 means no initial split).
-func NewModel(cidr string, targetBits int) (Model, error) {
+// A non-zero prefixLength divides the Network into Subnets of that Prefix Length;
+// 0 leaves it undivided.
+func NewModel(cidr string, prefixLength int) (Model, error) {
 	prefix, err := netip.ParsePrefix(cidr)
 	if err != nil {
 		return Model{}, fmt.Errorf("invalid CIDR: %w", err)
@@ -67,32 +65,37 @@ func NewModel(cidr string, targetBits int) (Model, error) {
 
 	// Normalize to network address
 	prefix = netip.PrefixFrom(prefix.Masked().Addr(), prefix.Bits())
+	maxPrefixLength := prefix.Addr().BitLen()
 
-	// Validate targetBits if specified
-	if targetBits > 0 {
-		if targetBits <= prefix.Bits() {
-			return Model{}, fmt.Errorf("target subnet size /%d must be larger than the network size /%d", targetBits, prefix.Bits())
+	// Validate prefixLength if specified
+	if prefixLength > 0 {
+		if prefixLength <= prefix.Bits() {
+			return Model{}, fmt.Errorf("target prefix length /%d must be longer than the network's /%d", prefixLength, prefix.Bits())
 		}
-		if targetBits > MaxSplitDepth {
-			return Model{}, fmt.Errorf("target subnet size /%d exceeds maximum allowed /%d", targetBits, MaxSplitDepth)
+		if prefixLength > maxPrefixLength {
+			return Model{}, fmt.Errorf("target prefix length /%d exceeds maximum allowed /%d", prefixLength, maxPrefixLength)
+		}
+		// Dividing eagerly builds every Subnet, so apply the same limit as subnet.Network.Divide.
+		if err := subnet.CheckSubnetLimit(prefix.Bits(), prefixLength); err != nil {
+			return Model{}, err
 		}
 	}
 
 	root := createSubnetNode(prefix, nil)
 
-	// Pre-split to target depth if specified
-	if targetBits > 0 {
-		root.SplitToDepth(targetBits)
+	// Divide to the target Prefix Length if specified
+	if prefixLength > 0 {
+		root.Divide(prefixLength)
 	}
 
 	m := Model{
-		root:          root,
-		cursor:        0,
-		maxSplitDepth: MaxSplitDepth,
-		initialPrefix: prefix.Bits(),
-		scrollOffset:  0,
-		help:          help.New(),
-		keys:          defaultKeys,
+		root:            root,
+		cursor:          0,
+		maxPrefixLength: maxPrefixLength,
+		initialPrefix:   prefix.Bits(),
+		scrollOffset:    0,
+		help:            help.New(),
+		keys:            defaultKeys,
 	}
 	m.updateRows()
 
@@ -168,8 +171,8 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 
 	case key.Matches(msg, m.keys.Right):
-		maxBits := m.getMaxBits()
-		numCols := maxBits - m.initialPrefix + 1
+		longestPrefixLength := m.getLongestPrefixLength()
+		numCols := longestPrefixLength - m.initialPrefix + 1
 		if m.scrollOffset < numCols-1 {
 			m.scrollOffset++
 		}
@@ -177,7 +180,7 @@ func (m Model) handleKeyPress(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case key.Matches(msg, m.keys.Split):
 		if len(m.rows) > 0 && m.cursor < len(m.rows) {
 			node := m.rows[m.cursor]
-			if node.CIDR().Bits() < m.maxSplitDepth {
+			if node.CIDR().Bits() < m.maxPrefixLength {
 				m.pushUndo()
 				node.Split()
 				m.updateRows()
@@ -355,15 +358,15 @@ func (m *Model) hasSplits() bool {
 	return m.root.IsSplit
 }
 
-// getMaxBits returns the maximum prefix bits of any leaf node.
-func (m *Model) getMaxBits() int {
-	maxBits := m.initialPrefix
+// getLongestPrefixLength returns the longest Prefix Length of any leaf node.
+func (m *Model) getLongestPrefixLength() int {
+	longestPrefixLength := m.initialPrefix
 	for _, row := range m.rows {
-		if row.CIDR().Bits() > maxBits {
-			maxBits = row.CIDR().Bits()
+		if row.CIDR().Bits() > longestPrefixLength {
+			longestPrefixLength = row.CIDR().Bits()
 		}
 	}
-	return maxBits
+	return longestPrefixLength
 }
 
 // exportJSON returns the current state as JSON.
@@ -383,7 +386,7 @@ func (m *Model) calculateColumnWidths() columnWidths {
 	isIPv6 := m.root.CIDR().Addr().Is6()
 
 	// Calculate content-based widths
-	var maxSubnet, maxMask, maxRange, maxRangeFirst, maxHosts int
+	var maxSubnet, maxMask, maxRange, maxRangeFirst, maxHostCount int
 
 	for _, node := range m.rows {
 		cidrLen := len(node.CIDR().String())
@@ -397,7 +400,7 @@ func (m *Model) calculateColumnWidths() columnWidths {
 		}
 
 		networkAddr := node.CIDR().Masked().Addr()
-		parts := formatRangeParts(node.FirstIP().String(), node.LastIP().String(), networkAddr.String())
+		parts := formatRangeParts(node.FirstHostAddr().String(), node.LastHostAddr().String(), networkAddr.String())
 		firstLen := len(parts.first)
 		if firstLen > maxRangeFirst {
 			maxRangeFirst = firstLen
@@ -408,10 +411,10 @@ func (m *Model) calculateColumnWidths() columnWidths {
 			maxRange = rangeLen
 		}
 
-		hostsStr := formatter.FormatNumber(node.Hosts())
-		hostsLen := len(hostsStr)
-		if hostsLen > maxHosts {
-			maxHosts = hostsLen
+		hostCountStr := formatter.FormatNumber(node.HostCount())
+		hostCountLen := len(hostCountStr)
+		if hostCountLen > maxHostCount {
+			maxHostCount = hostCountLen
 		}
 	}
 
@@ -419,13 +422,13 @@ func (m *Model) calculateColumnWidths() columnWidths {
 	maxSubnet += 2
 	maxMask += 2
 	maxRange += 2
-	maxHosts += 2
+	maxHostCount += 2
 
 	// Apply minimums
 	maxSubnet = max(maxSubnet, minWidths.subnet)
 	maxMask = max(maxMask, minWidths.mask)
 	maxRange = max(maxRange, minWidths.rangeCol)
-	maxHosts = max(maxHosts, minWidths.hosts)
+	maxHostCount = max(maxHostCount, minWidths.hostCount)
 
 	// Calculate split column width
 	splitColWidth := minWidths.splitCol
@@ -434,12 +437,12 @@ func (m *Model) calculateColumnWidths() columnWidths {
 	}
 
 	// Calculate total needed width
-	mainWidth := maxSubnet + maxMask + maxRange + maxHosts + 8
+	mainWidth := maxSubnet + maxMask + maxRange + maxHostCount + 8
 	hasSplits := m.hasSplits()
-	maxBits := m.getMaxBits()
+	longestPrefixLength := m.getLongestPrefixLength()
 	numSplitLevels := 0
 	if hasSplits {
-		numSplitLevels = maxBits - m.initialPrefix + 1
+		numSplitLevels = longestPrefixLength - m.initialPrefix + 1
 	}
 	splitWidth := numSplitLevels * splitColWidth
 
@@ -452,49 +455,50 @@ func (m *Model) calculateColumnWidths() columnWidths {
 			mask:          maxMask,
 			rangeCol:      maxRange,
 			rangeFirstMax: maxRangeFirst,
-			hosts:         maxHosts,
+			hostCount:     maxHostCount,
 			splitCol:      splitColWidth,
 		}
 	}
 
 	// Terminal is too narrow - need to shrink columns proportionally
 	availableMain := m.width - splitWidth - 8
-	minTotal := minWidths.subnet + minWidths.mask + minWidths.rangeCol + minWidths.hosts
+	minTotal := minWidths.subnet + minWidths.mask + minWidths.rangeCol + minWidths.hostCount
 	if availableMain < minTotal {
 		return columnWidths{
 			subnet:        minWidths.subnet,
 			mask:          minWidths.mask,
 			rangeCol:      minWidths.rangeCol,
 			rangeFirstMax: maxRangeFirst,
-			hosts:         minWidths.hosts,
+			hostCount:     minWidths.hostCount,
 			splitCol:      splitColWidth,
 		}
 	}
 
 	// Distribute available space proportionally but respect minimums
-	totalContent := maxSubnet + maxMask + maxRange + maxHosts
+	totalContent := maxSubnet + maxMask + maxRange + maxHostCount
 	scale := float64(availableMain) / float64(totalContent)
 
 	subnetW := max(int(float64(maxSubnet)*scale), minWidths.subnet)
 	maskW := max(int(float64(maxMask)*scale), minWidths.mask)
 	rangeW := max(int(float64(maxRange)*scale), minWidths.rangeCol)
-	hostsW := max(int(float64(maxHosts)*scale), minWidths.hosts)
+	hostCountW := max(int(float64(maxHostCount)*scale), minWidths.hostCount)
 
 	return columnWidths{
 		subnet:        subnetW,
 		mask:          maskW,
 		rangeCol:      rangeW,
 		rangeFirstMax: maxRangeFirst,
-		hosts:         hostsW,
+		hostCount:     hostCountW,
 		splitCol:      splitColWidth,
 	}
 }
 
 // Run starts the interactive TUI for the given CIDR.
-// The initialSplit parameter specifies the initial split depth (0 means no initial split).
+// A non-zero prefixLength divides the Network into Subnets of that Prefix Length
+// first; 0 leaves it undivided.
 // When the user quits after pressing 'e' (export), the JSON representation is printed.
-func Run(cidr string, initialSplit int) error {
-	model, err := NewModel(cidr, initialSplit)
+func Run(cidr string, prefixLength int) error {
+	model, err := NewModel(cidr, prefixLength)
 	if err != nil {
 		return err
 	}

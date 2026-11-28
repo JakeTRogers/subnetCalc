@@ -16,9 +16,9 @@ const (
 	colIndexWidth     = 4  // Width for row number column
 	colSubnetWidth    = 20 // Width for subnet CIDR column
 	colMaskWidth      = 16 // Width for subnet mask column
-	colRangeWidth     = 30 // Width for assignable IP range column
-	colBroadcastWidth = 16 // Width for broadcast address column
-	colHostsWidth     = 12 // Width for host count column
+	colRangeWidth     = 30 // Width for Host Range column
+	colBroadcastWidth = 16 // Width for Broadcast Address column
+	colHostsWidth     = 12 // Width for Host Count column; fits the "Host Count" header
 )
 
 // TableFormatter formats network information as styled tables.
@@ -48,11 +48,13 @@ func (f *TableFormatter) FormatSubnets(n subnet.Network) (string, error) {
 	}
 
 	subnets := ToSubnetInfoSlice(n.Subnets)
-	return f.renderTable(n.CIDR.String(), subnets), nil
+	// IPv6 Networks have no Broadcast Address, so their table has no Broadcast column.
+	showBroadcast := n.CIDR.Addr().Is4()
+	return f.renderTable(n.CIDR.String(), subnets, showBroadcast), nil
 }
 
 // renderTable renders a subnet table.
-func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) string {
+func (f *TableFormatter) renderTable(supernetCIDR string, subnets []SubnetInfo, showBroadcast bool) string {
 	if len(subnets) == 0 {
 		return "No subnets to display"
 	}
@@ -62,9 +64,11 @@ func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) st
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colIndexWidth).Render("#"))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colSubnetWidth).Render("Subnet"))
 	headerParts = append(headerParts, ui.HeaderStyle.Width(colMaskWidth).Render("Subnet Mask"))
-	headerParts = append(headerParts, ui.HeaderStyle.Width(colRangeWidth).Render("Assignable Range"))
-	headerParts = append(headerParts, ui.HeaderStyle.Width(colBroadcastWidth).Render("Broadcast"))
-	headerParts = append(headerParts, ui.HeaderStyle.Width(colHostsWidth).Render("Hosts"))
+	headerParts = append(headerParts, ui.HeaderStyle.Width(colRangeWidth).Render("Host Range"))
+	if showBroadcast {
+		headerParts = append(headerParts, ui.HeaderStyle.Width(colBroadcastWidth).Render("Broadcast"))
+	}
+	headerParts = append(headerParts, ui.HeaderStyle.Width(colHostsWidth).Render("Host Count"))
 
 	header := lipgloss.JoinHorizontal(lipgloss.Top, headerParts...)
 
@@ -83,19 +87,21 @@ func (f *TableFormatter) renderTable(parentCIDR string, subnets []SubnetInfo) st
 		num := style.Width(colIndexWidth).Render(fmt.Sprintf("%d", i+1))
 		cidr := style.Width(colSubnetWidth).Render(sn.CIDR)
 		mask := style.Width(colMaskWidth).Render(sn.SubnetMask)
-		rangeStr := fmt.Sprintf("%s - %s", sn.FirstIP, sn.LastIP)
+		rangeStr := fmt.Sprintf("%s - %s", sn.FirstHostAddr, sn.LastHostAddr)
 		rangeCell := style.Width(colRangeWidth).Render(rangeStr)
-		broadcastCell := style.Width(colBroadcastWidth).Render(sn.Broadcast)
-		hosts := style.Width(colHostsWidth).Render(sn.Hosts)
+		hosts := style.Width(colHostsWidth).Render(sn.HostCount)
 
-		var rowParts []string
-		rowParts = append(rowParts, num, cidr, mask, rangeCell, broadcastCell, hosts)
+		rowParts := []string{num, cidr, mask, rangeCell}
+		if showBroadcast {
+			rowParts = append(rowParts, style.Width(colBroadcastWidth).Render(sn.BroadcastAddr))
+		}
+		rowParts = append(rowParts, hosts)
 		rowStrings = append(rowStrings, lipgloss.JoinHorizontal(lipgloss.Top, rowParts...))
 	}
 
 	// Title
 	title := ui.TitleStyle.Render(fmt.Sprintf("  %s contains %d /%s subnets:",
-		parentCIDR, len(subnets), extractPrefix(subnets[0].CIDR)))
+		supernetCIDR, len(subnets), extractPrefix(subnets[0].CIDR)))
 
 	// Combine header and rows
 	allRows := append([]string{header}, rowStrings...)

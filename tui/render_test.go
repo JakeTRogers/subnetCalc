@@ -113,8 +113,8 @@ func TestMinColumnWidths_positive(t *testing.T) {
 	if widths.rangeCol < 1 {
 		t.Error("rangeCol width should be positive")
 	}
-	if widths.hosts < 1 {
-		t.Error("hosts width should be positive")
+	if widths.hostCount < 1 {
+		t.Error("Host Count width should be positive")
 	}
 	if widths.splitCol < 1 {
 		t.Error("splitCol width should be positive")
@@ -416,8 +416,34 @@ func TestModel_renderTable_withSplits(t *testing.T) {
 	}
 
 	// Should contain column headers
-	if !strings.Contains(result, "Subnet") {
-		t.Errorf("renderTable should contain 'Subnet' header, got %q", result)
+	for _, header := range []string{"Subnet", "Host Range", "Host Count"} {
+		if !strings.Contains(result, header) {
+			t.Errorf("renderTable should contain %q header, got %q", header, result)
+		}
+	}
+}
+
+func TestModel_renderTable_narrowHeaders(t *testing.T) {
+	t.Parallel()
+	model, err := NewModel("192.168.0.0/24", 26)
+	if err != nil {
+		t.Fatalf("NewModel() error = %v", err)
+	}
+
+	// Too narrow for the content widths: the table falls back to minimum column widths.
+	model.width = 40
+	model.height = 40
+
+	result := model.renderTable()
+	for _, header := range []string{"Host Range", "Host Count"} {
+		if !strings.Contains(result, header) {
+			t.Errorf("narrow renderTable should contain %q header, got %q", header, result)
+		}
+	}
+	for _, avoid := range []string{"Assignable", "Hosts"} {
+		if strings.Contains(result, avoid) {
+			t.Errorf("narrow renderTable should not contain %q, got %q", avoid, result)
+		}
 	}
 }
 
@@ -441,10 +467,10 @@ func TestCalculateColumnSpans_withSplits(t *testing.T) {
 		t.Fatalf("NewModel() error = %v", err)
 	}
 
-	maxBits := model.getMaxBits()
-	numSplitLevels := maxBits - model.initialPrefix + 1
+	longestPrefixLength := model.getLongestPrefixLength()
+	numSplitLevels := longestPrefixLength - model.initialPrefix + 1
 
-	spans := model.calculateColumnSpans(numSplitLevels, maxBits, true)
+	spans := model.calculateColumnSpans(numSplitLevels, longestPrefixLength, true)
 
 	if len(spans) == 0 {
 		t.Error("calculateColumnSpans with splits should return non-empty map")

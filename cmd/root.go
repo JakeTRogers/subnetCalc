@@ -14,7 +14,7 @@ import (
 	"github.com/JakeTRogers/subnetCalc/tui"
 )
 
-var version = "v1.1.7"
+var version = "v1.1.8"
 
 // rootCmd is the package-level command instance used by Execute().
 // Tests should use NewRootCommand() for isolated instances.
@@ -28,27 +28,27 @@ func NewRootCommand() *cobra.Command {
 		Version:      version,
 		Short:        "calculate subnet",
 		SilenceUsage: true,
-		Long: `subnetCalc is a CLI application to calculate subnets when given an IP address and a subnet mask in CIDR notation. It
-will return the requested network, host address range, broadcast address, subnet mask, and the maximum number of hosts.
+		Long: `subnetCalc is a CLI application to calculate the properties of a Network given in CIDR notation. It
+will return the Network, Host Range, Broadcast Address, Subnet Mask, and Host Count.
 
-subnetCalc can also be used to carve up a network into subnets by providing subnet mask size. It then lists them in a
+subnetCalc can also divide a Supernet into all Subnets of a target Prefix Length. It then lists them in
 either table or JSON format.
 
 Examples:
-  # Get network information for a CIDR:
+  # Get Network information for a CIDR:
   subnetCalc 10.12.34.56/19
 
-  # Get network information for a CIDR and carve it up into subnets:
-  subnetCalc 10.12.0.0/16 --subnet-size 18
+  # Get Network information for a CIDR and divide it into /18 Subnets:
+  subnetCalc 10.12.0.0/16 --prefix-length 18
 
-  # Get network information for a CIDR, carve it up into subnets, and print the output in JSON format:
-  subnetCalc 192.168.10.0/24 --subnet-size 26 --json
+  # Divide a Network into /26 Subnets and print the output in JSON format:
+  subnetCalc 192.168.10.0/24 --prefix-length 26 --json
 
-  # Launch interactive TUI for subnet splitting/joining:
+  # Launch interactive TUI to split and join Subnets:
   subnetCalc 10.0.0.0/8 --interactive
 
-  # Launch interactive TUI with initial subnet split:
-  subnetCalc 192.168.0.0/16 --subnet-size 24 --interactive
+  # Launch interactive TUI with the Network already divided into /24 Subnets:
+  subnetCalc 192.168.0.0/16 --prefix-length 24 --interactive
 `,
 
 		PersistentPreRun: func(cmd *cobra.Command, args []string) {
@@ -73,18 +73,17 @@ Examples:
 
 			// Retrieve flag values from command instance (not package-level variables)
 			interactive, _ := cmd.Flags().GetBool("interactive")
-			subnetMaskBits, _ := cmd.Flags().GetInt("subnet-size")
+			prefixLength, divide, err := prefixLengthFlag(cmd)
+			if err != nil {
+				return err
+			}
 
-			log.Debug().Str("cidr", args[0]).Bool("interactive", interactive).Int("subnet_size", subnetMaskBits).Msg("processing input")
+			log.Debug().Str("cidr", args[0]).Bool("interactive", interactive).Int("prefix_length", prefixLength).Msg("processing input")
 			if interactive {
-				// Pass subnet-size to TUI if specified, otherwise 0 for no initial split
-				initialSplit := 0
-				if cmd.Flags().Changed("subnet-size") {
-					initialSplit = subnetMaskBits
-				}
-				log.Warn().Str("cidr", args[0]).Int("initial_split", initialSplit).Msg("entering interactive mode, logging disabled")
+				// A Prefix Length of 0 tells the TUI not to divide the Network.
+				log.Warn().Str("cidr", args[0]).Int("prefix_length", prefixLength).Msg("entering interactive mode, logging disabled")
 				logger.Disable()
-				return tui.Run(args[0], initialSplit)
+				return tui.Run(args[0], prefixLength)
 			}
 
 			// Use the subnet package to calculate network details
@@ -92,14 +91,14 @@ Examples:
 			if err != nil {
 				return fmt.Errorf("parsing network: %w", err)
 			}
-			log.Info().Str("cidr", n.CIDR.String()).Int("mask_bits", n.MaskBits).Msg("network parsed successfully")
+			log.Info().Str("cidr", n.CIDR.String()).Int("prefix_length", n.PrefixLength).Msg("network parsed successfully")
 
-			// if subnet-size flag is set, carve up the supernet into subnets of the requested size
-			if cmd.Flags().Changed("subnet-size") {
-				if err := n.Split(subnetMaskBits); err != nil {
-					return fmt.Errorf("splitting network: %w", err)
+			// If a Prefix Length is given, divide the Supernet into Subnets of that Prefix Length.
+			if divide {
+				if err := n.Divide(prefixLength); err != nil {
+					return fmt.Errorf("dividing network: %w", err)
 				}
-				log.Info().Int("target_bits", subnetMaskBits).Int("subnet_count", len(n.Subnets)).Msg("network split completed")
+				log.Info().Int("prefix_length", prefixLength).Int("subnet_count", len(n.Subnets)).Msg("network divided")
 			}
 
 			// print the network details in the requested format
@@ -118,12 +117,41 @@ Examples:
 	// Register flags on the command instance
 	cmd.SetVersionTemplate("subnetCalc {{.Version}}\n")
 	cmd.Flags().BoolP("json", "j", false, "output information for the requested CIDR in json format")
-	cmd.Flags().BoolP("interactive", "i", false, "launch interactive TUI for subnet splitting/joining")
-	cmd.Flags().IntP("subnet-size", "s", 0, "number of subnet mask bits to be used in carving up the supernet")
+	cmd.Flags().BoolP("interactive", "i", false, "launch interactive TUI to split and join Subnets")
+	cmd.Flags().Int(prefixLengthFlagName, 0, "Prefix Length of the Subnets to divide the Network into")
+	cmd.Flags().IntP(subnetSizeFlagName, "s", 0, "alias of --"+prefixLengthFlagName)
 	cmd.PersistentFlags().CountP("verbose", "v", "increase verbosity")
 	cmd.MarkFlagsMutuallyExclusive("interactive", "json")
 
 	return cmd
+}
+
+const (
+	prefixLengthFlagName = "prefix-length"
+	subnetSizeFlagName   = "subnet-size" // alias of prefixLengthFlagName, kept for compatibility
+)
+
+// prefixLengthFlag returns the Prefix Length given by --prefix-length or its
+// alias --subnet-size (-s), and whether either flag was set. Setting both is
+// accepted only when they agree.
+func prefixLengthFlag(cmd *cobra.Command) (int, bool, error) {
+	flags := cmd.Flags()
+	prefixLength, _ := flags.GetInt(prefixLengthFlagName)
+	subnetSize, _ := flags.GetInt(subnetSizeFlagName)
+	prefixSet := flags.Changed(prefixLengthFlagName)
+	sizeSet := flags.Changed(subnetSizeFlagName)
+
+	switch {
+	case prefixSet && sizeSet && prefixLength != subnetSize:
+		return 0, false, fmt.Errorf("--%s %d and --%s %d disagree; pass only one",
+			prefixLengthFlagName, prefixLength, subnetSizeFlagName, subnetSize)
+	case prefixSet:
+		return prefixLength, true, nil
+	case sizeSet:
+		return subnetSize, true, nil
+	default:
+		return 0, false, nil
+	}
 }
 
 // printNetworkOutput writes formatted network information to the provided writer.

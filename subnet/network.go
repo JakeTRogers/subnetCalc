@@ -9,20 +9,24 @@ import (
 	"github.com/JakeTRogers/subnetCalc/logger"
 )
 
-// MaxGeneratedSubnets is the safety limit for subnet splitting operations.
-// This prevents accidental memory exhaustion from very large splits.
+// MaxGeneratedSubnets is the safety limit for Divide.
+// This prevents accidental memory exhaustion from dividing into very many Subnets.
 const MaxGeneratedSubnets = 1_000_000
 
 // Network represents an IP network with calculated properties.
+//
+// Host Addresses follow RFC 3021 and RFC 6164 (see docs/adr/0001-rfc-aware-host-addresses.md):
+// only IPv4 Networks of /30 and shorter have a Broadcast Address. For every other
+// Network, BroadcastAddr is the zero netip.Addr; check it with IsValid before use.
 type Network struct {
 	CIDR          netip.Prefix `json:"cidr"`
 	NetworkAddr   netip.Addr   `json:"networkAddr"`
-	BroadcastAddr netip.Addr   `json:"broadcastAddr"`
-	FirstHostIP   netip.Addr   `json:"firstIP"`
-	LastHostIP    netip.Addr   `json:"lastIP"`
+	BroadcastAddr netip.Addr   `json:"broadcastAddr,omitzero"` // zero when the Network has no Broadcast Address
+	FirstHostAddr netip.Addr   `json:"firstIP"`
+	LastHostAddr  netip.Addr   `json:"lastIP"`
 	SubnetMask    netip.Addr   `json:"subnetMask"`
-	MaskBits      int          `json:"maskBits"`
-	MaxHosts      *big.Int     `json:"maxHosts"`
+	PrefixLength  int          `json:"maskBits"`
+	HostCount     *big.Int     `json:"maxHosts"`
 	Subnets       []Network    `json:"subnets,omitempty"`
 }
 
@@ -36,91 +40,120 @@ func NewNetwork(cidr string) (Network, error) {
 		return Network{}, fmt.Errorf("invalid CIDR %q: %w", cidr, err)
 	}
 	n := NewNetworkFromPrefix(prefix)
-	log.Debug().Str("cidr", n.CIDR.String()).Int("mask_bits", n.MaskBits).Msg("network created successfully")
+	log.Debug().Str("cidr", n.CIDR.String()).Int("prefix_length", n.PrefixLength).Msg("network created successfully")
 	return n, nil
 }
 
 // NewNetworkFromPrefix creates a Network from a netip.Prefix.
 func NewNetworkFromPrefix(prefix netip.Prefix) Network {
-	// Normalize to network address
+	// Normalize to the Network Address
 	prefix = netip.PrefixFrom(prefix.Masked().Addr(), prefix.Bits())
 
 	n := Network{
-		CIDR:        prefix,
-		NetworkAddr: prefix.Addr(),
-		MaskBits:    prefix.Bits(),
+		CIDR:         prefix,
+		NetworkAddr:  prefix.Addr(),
+		PrefixLength: prefix.Bits(),
 	}
 
 	// Calculate subnet mask
 	n.SubnetMask = CalculateSubnetMask(prefix.Bits(), prefix.Addr().BitLen())
 
-	// Calculate broadcast address
-	n.BroadcastAddr = CalculateBroadcastAddr(n.NetworkAddr, n.SubnetMask)
+	lastAddr := n.LastAddr()
+	addrBits := prefix.Addr().BitLen()
+	hostBits := addrBits - prefix.Bits()
 
-	// Calculate first and last usable host IPs
-	n.FirstHostIP = n.NetworkAddr.Next()
-	n.LastHostIP = n.BroadcastAddr.Prev()
+	switch {
+	case hostBits <= 1:
+		// Two-address (/31, /127) and single-address (/32, /128) Networks:
+		// every address is a Host Address.
+		n.FirstHostAddr = n.NetworkAddr
+		n.LastHostAddr = lastAddr
+	case prefix.Addr().Is4():
+		n.BroadcastAddr = lastAddr
+		n.FirstHostAddr = n.NetworkAddr.Next()
+		n.LastHostAddr = lastAddr.Prev()
+	default:
+		// IPv6 has no Broadcast Address; only the Network Address is excluded.
+		n.FirstHostAddr = n.NetworkAddr.Next()
+		n.LastHostAddr = lastAddr
+	}
 
-	// Calculate max hosts using big.Int for IPv6 support
-	n.MaxHosts = CalculateMaxHosts(prefix.Addr().BitLen(), prefix.Bits())
+	n.HostCount = CalculateHostCount(addrBits, prefix.Bits())
 
 	return n
 }
 
-// Split divides this network into subnets of the specified prefix length.
-func (n *Network) Split(targetBits int) error {
+// LastAddr returns the last address of the Network. For IPv4 /30 and shorter
+// this is the Broadcast Address; other Networks have none.
+func (n Network) LastAddr() netip.Addr {
+	return CalculateLastAddr(n.NetworkAddr, n.SubnetMask)
+}
+
+// Divide carves the Network into all Subnets of the given Prefix Length and
+// stores them in n.Subnets.
+func (n *Network) Divide(prefixLength int) error {
 	log := logger.GetLogger()
-	log.Debug().Str("cidr", n.CIDR.String()).Int("current_bits", n.MaskBits).Int("target_bits", targetBits).Msg("splitting network")
+	log.Debug().Str("cidr", n.CIDR.String()).Int("prefix_length", n.PrefixLength).Int("target_prefix_length", prefixLength).Msg("dividing network")
 
-	if targetBits <= n.MaskBits {
-		return fmt.Errorf("target prefix /%d must be larger than network prefix /%d", targetBits, n.MaskBits)
+	if prefixLength <= n.PrefixLength {
+		return fmt.Errorf("target prefix length /%d must be longer than the network's /%d", prefixLength, n.PrefixLength)
 	}
 
-	maxBits := n.CIDR.Addr().BitLen()
-	if targetBits > maxBits {
-		return fmt.Errorf("target prefix /%d exceeds maximum /%d for this address family", targetBits, maxBits)
+	maxPrefixLength := n.CIDR.Addr().BitLen()
+	if prefixLength > maxPrefixLength {
+		return fmt.Errorf("target prefix length /%d exceeds maximum /%d for this address family", prefixLength, maxPrefixLength)
 	}
 
-	// Guard against generating an enormous number of subnets (and against int overflow).
-	diff := targetBits - n.MaskBits
-	numSubnets := new(big.Int).Lsh(big.NewInt(1), uint(diff))
-	if !numSubnets.IsInt64() {
-		return fmt.Errorf("requested split would generate too many subnets")
-	}
-	if numSubnets.Int64() > MaxGeneratedSubnets {
-		return fmt.Errorf("requested split would generate %d subnets (limit %d)", numSubnets.Int64(), int64(MaxGeneratedSubnets))
+	if err := CheckSubnetLimit(n.PrefixLength, prefixLength); err != nil {
+		return err
 	}
 
-	log.Trace().Int64("subnet_count", numSubnets.Int64()).Msg("generating subnets")
-	n.Subnets = GenerateSubnets(n.CIDR, targetBits)
-	log.Debug().Int("subnet_count", len(n.Subnets)).Msg("network split completed")
+	log.Trace().Int("subnet_count", 1<<(prefixLength-n.PrefixLength)).Msg("generating subnets")
+	n.Subnets = divideUnchecked(n.CIDR, prefixLength)
+	log.Debug().Int("subnet_count", len(n.Subnets)).Msg("network divided")
 	return nil
 }
 
-// GenerateSubnets creates all subnets of targetBits size within the given prefix.
-func GenerateSubnets(prefix netip.Prefix, targetBits int) []Network {
-	diff := targetBits - prefix.Bits()
-	// Calculate number of subnets: 2^(targetBits - currentBits)
+// CheckSubnetLimit returns an error if dividing a Network with the given Prefix
+// Length into Subnets of targetPrefixLength would generate more than
+// MaxGeneratedSubnets Subnets. targetPrefixLength must be longer than prefixLength.
+func CheckSubnetLimit(prefixLength, targetPrefixLength int) error {
+	diff := targetPrefixLength - prefixLength
+	// 2^diff overflows int64 from diff 63 on; report the power instead.
+	if diff >= 63 {
+		return fmt.Errorf("dividing would generate 2^%d subnets (limit %d)", diff, MaxGeneratedSubnets)
+	}
+	if numSubnets := int64(1) << diff; numSubnets > MaxGeneratedSubnets {
+		return fmt.Errorf("dividing would generate %d subnets (limit %d)", numSubnets, MaxGeneratedSubnets)
+	}
+	return nil
+}
+
+// divideUnchecked returns all Subnets of the given Prefix Length within prefix.
+// It does not apply MaxGeneratedSubnets; callers must check CheckSubnetLimit first.
+func divideUnchecked(prefix netip.Prefix, prefixLength int) []Network {
+	diff := prefixLength - prefix.Bits()
+	// Number of Subnets: 2^(target Prefix Length - current Prefix Length)
 	numSubnets := 1 << diff
 	subnets := make([]Network, 0, numSubnets)
 
 	currentAddr := prefix.Addr()
 	for range numSubnets {
-		subnetPrefix := netip.PrefixFrom(currentAddr, targetBits)
+		subnetPrefix := netip.PrefixFrom(currentAddr, prefixLength)
 		subnet := NewNetworkFromPrefix(subnetPrefix)
 		subnets = append(subnets, subnet)
 
-		// Move to next subnet's network address
-		currentAddr = AddToAddr(subnet.BroadcastAddr, 1)
+		// Move to the next Subnet's Network Address
+		currentAddr = subnet.LastAddr().Next()
 	}
 
 	return subnets
 }
 
-// CalculateSubnetMask generates a subnet mask for the given mask bits and address size.
-func CalculateSubnetMask(maskBits, addrBits int) netip.Addr {
+// CalculateSubnetMask generates a subnet mask for the given Prefix Length and address size.
+func CalculateSubnetMask(prefixLength, addrBits int) netip.Addr {
 	maskBytes := make([]byte, addrBits/8)
-	remainingBits := maskBits
+	remainingBits := prefixLength
 
 	for i := range maskBytes {
 		if remainingBits >= 8 {
@@ -138,56 +171,42 @@ func CalculateSubnetMask(maskBits, addrBits int) netip.Addr {
 	return addr
 }
 
-// CalculateBroadcastAddr computes the broadcast address from network address and subnet mask.
-func CalculateBroadcastAddr(networkAddr, subnetMask netip.Addr) netip.Addr {
+// CalculateLastAddr computes the last address of a Network from its Network
+// Address and subnet mask. For IPv4 /30 and shorter, this is the Broadcast Address.
+func CalculateLastAddr(networkAddr, subnetMask netip.Addr) netip.Addr {
 	netBytes := networkAddr.AsSlice()
 	maskBytes := subnetMask.AsSlice()
-	broadcastBytes := make([]byte, len(netBytes))
+	lastBytes := make([]byte, len(netBytes))
 
 	for i := range netBytes {
-		broadcastBytes[i] = netBytes[i] | ^maskBytes[i]
+		lastBytes[i] = netBytes[i] | ^maskBytes[i]
 	}
 
-	// Error is safe to ignore: broadcastBytes has same length as netBytes,
+	// Error is safe to ignore: lastBytes has same length as netBytes,
 	// which is always 4 (IPv4) or 16 (IPv6) bytes from a valid netip.Addr.
-	addr, _ := netip.AddrFromSlice(broadcastBytes)
+	addr, _ := netip.AddrFromSlice(lastBytes)
 	return addr
 }
 
-// CalculateMaxHosts returns the number of usable host addresses in a subnet.
+// CalculateHostCount returns the Host Count of a Network: 1 for /32 and /128,
+// 2 for /31 and /127, total - 2 for IPv4 /30 and shorter, and total - 1 for
+// IPv6 /126 and shorter, which has no Broadcast Address.
 // Uses big.Int to handle IPv6 networks without overflow.
-func CalculateMaxHosts(addrBits, maskBits int) *big.Int {
-	hostBits := addrBits - maskBits
-	if hostBits <= 0 {
+func CalculateHostCount(addrBits, prefixLength int) *big.Int {
+	hostBits := addrBits - prefixLength
+	if hostBits < 0 {
 		return big.NewInt(0)
 	}
 
-	// 2^hostBits - 2 (subtract network and broadcast addresses)
-	maxHosts := new(big.Int).Exp(big.NewInt(2), big.NewInt(int64(hostBits)), nil)
-	maxHosts.Sub(maxHosts, big.NewInt(2))
-
-	// Don't return negative for /31 or /32 networks
-	if maxHosts.Sign() < 0 {
-		return big.NewInt(0)
+	total := new(big.Int).Lsh(big.NewInt(1), uint(hostBits))
+	switch {
+	case hostBits <= 1:
+		return total
+	case addrBits == 32:
+		// Exclude the Network Address and Broadcast Address.
+		return total.Sub(total, big.NewInt(2))
+	default:
+		// Exclude the Network Address.
+		return total.Sub(total, big.NewInt(1))
 	}
-
-	return maxHosts
-}
-
-// AddToAddr adds n to an IP address, returning the resulting address.
-func AddToAddr(addr netip.Addr, n int) netip.Addr {
-	bytes := addr.AsSlice()
-
-	// Add n to the address bytes (big-endian)
-	carry := n
-	for i := len(bytes) - 1; i >= 0 && carry > 0; i-- {
-		sum := int(bytes[i]) + carry
-		bytes[i] = byte(sum & 0xFF)
-		carry = sum >> 8
-	}
-
-	// Error is safe to ignore: bytes slice comes from addr.AsSlice(),
-	// which is always 4 (IPv4) or 16 (IPv6) bytes from a valid netip.Addr.
-	result, _ := netip.AddrFromSlice(bytes)
-	return result
 }

@@ -29,7 +29,7 @@ The first address of a Network, which identifies the Network itself.
 _Avoid_: base address, network ID
 
 **Broadcast Address**:
-The last address of an IPv4 Network, reserved for reaching every host on it. IPv6 Networks have none.
+The last address of an IPv4 Network with a Prefix Length of `/30` or shorter, reserved for reaching every host on it. IPv4 `/31` and `/32` Networks and all IPv6 Networks have none.
 _Avoid_: broadcast (for IPv6), last address
 
 **Host Address**:
