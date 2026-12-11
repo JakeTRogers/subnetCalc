@@ -1,3 +1,11 @@
+## v1.1.9 (2026-12-11)
+
+### Fix
+
+- **deps**: bump github.com/charmbracelet/lipgloss from 1.1.0 to 1.1.1
+- **deps**: bump github.com/charmbracelet/bubbletea from 1.3.10 to 1.3.11 (#139)
+- **deps**: bump github.com/charmbracelet/bubbles from 1.0.0 to 1.0.1 (#137)
+
 ## v1.1.8 (2026-11-28)
 
 ### Fix
