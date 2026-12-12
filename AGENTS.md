@@ -20,7 +20,8 @@ CLI for IPv4/IPv6 subnet math from CIDR notation: Network details, dividing a Su
 
 ## Gotchas
 
-- The pre-commit coverage hook fails if total test coverage drops below 85%.
+- Pre-commit and CI both run `scripts/test-coverage.sh`, which fails if total test coverage drops below its `min_coverage`. When it fails, add tests; the minimum stays where it is.
+- Set the golangci-lint version only in `.pre-commit-config.yaml`: `lint.yml` reads it from the `# frozen: vX.Y.Z` comment beside `rev`, so change the hash and the comment together.
 - The version string (`v`-prefixed) lives in `cmd/root.go`; CI (`verBumpChkr.yml`) fails a PR whose commits call for a release (`feat`, `fix`, `refactor`, `perf`, breaking) without a matching bump, or that bumps it when none do. It is managed by `cz bump` (`version_files` in `.cz.yaml`).
 - `Network.Divide()` returns an error rather than generating more than `subnet.MaxGeneratedSubnets` (1,000,000) subnets.
 

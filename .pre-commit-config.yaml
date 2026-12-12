@@ -17,19 +17,19 @@ repos:
       - id: golangci-lint-full
   - repo: local
     hooks:
-      - id: go-test
-        name: go test
-        entry: go test ./... -race -coverprofile=coverage.out
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy -diff
         language: system
         pass_filenames: false
-        types: [go]
+        files: (\.go|^go\.(mod|sum))$
         stages: [pre-commit]
       - id: go-test-coverage
-        name: go test coverage check (cmd package)
-        entry: bash -c 'go test -coverprofile=coverage.out ./... > /dev/null 2>&1 && COVERAGE=$(go tool cover -func=coverage.out | grep "^total:" | awk "{print \$3}" | sed "s/%//"); if (( $(echo "$COVERAGE < 85" | bc -l) )); then echo "Coverage below 85% ${COVERAGE}%"; exit 1; else echo "Coverage OK ${COVERAGE}%"; fi'
+        name: go test with race detector and coverage minimum
+        entry: scripts/test-coverage.sh
         language: system
         pass_filenames: false
-        types: [go]
+        files: (\.go|^go\.(mod|sum)|^scripts/test-coverage\.sh)$
         stages: [pre-commit]
   - repo: https://github.com/commitizen-tools/commitizen
     rev: fb3d172721d67324b2b85cce07abe9caa3cea492  # frozen: v4.20.1
