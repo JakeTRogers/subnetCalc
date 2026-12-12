@@ -16,7 +16,7 @@ if [[ -z "$total" ]]; then
 fi
 
 if awk -v total="$total" -v min="$min_coverage" 'BEGIN { exit !(total < min) }'; then
-  echo "Coverage ${total}% is below the ${min_coverage}% minimum" >&2
+  echo "Coverage ${total}% is below the ${min_coverage}% minimum: add tests, keep the minimum" >&2
   exit 1
 fi
 echo "Coverage OK: ${total}% (minimum ${min_coverage}%)"

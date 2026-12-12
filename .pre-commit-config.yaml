@@ -11,6 +11,7 @@ repos:
       - id: end-of-file-fixer
       - id: trailing-whitespace
         args: [ --markdown-linebreak-ext=md ]
+  # lint.yml reads the version from the "# frozen:" comment, so change it together with the hash.
   - repo: https://github.com/golangci/golangci-lint
     rev: 25c5369a93aacb8cccea0d46e1569ca4a194564d  # frozen: v2.15.0
     hooks:
