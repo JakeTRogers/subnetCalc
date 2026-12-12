@@ -1,4 +1,22 @@
 version: "2"
+linters:
+  # These come on top of golangci-lint's default linters.
+  enable:
+    - copyloopvar
+    - errorlint
+    - intrange
+    - misspell
+    - modernize
+    - nolintlint
+    - sloglint
+    - unconvert
+    - usestdlibvars
+    - usetesting
+  settings:
+    errorlint:
+      # The pre-commit hook runs with --fix, and the fix for this check turns a negated type
+      # assertion into its opposite.
+      asserts: false
 formatters:
   enable:
-    - gofmt
+    - gofumpt
