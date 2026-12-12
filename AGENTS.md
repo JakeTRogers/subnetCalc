@@ -10,7 +10,6 @@ CLI for IPv4/IPv6 subnet math from CIDR notation: Network details, dividing a Su
 
 ## Conventions
 
-- Go style: `.github/instructions/go.instructions.md`.
 - Host Counts are `*big.Int` end to end, because IPv6 counts overflow fixed-width integers. The TUI's `SubnetNode.HostCount()` clamps to `^uint(0)` for display only.
 - Use `GLOSSARY.md` terms in identifiers, comments, errors and UI labels. Split means halving (`SubnetNode.Split()`); Divide means carving to a target Prefix Length in one step (`Network.Divide()`, `SubnetNode.Divide()`).
 - JSON keys are a public output contract and keep their pre-glossary names (`maskBits`, `firstIP`, `lastIP`, `maxHosts`, `hosts`), even though the Go fields are `PrefixLength`, `FirstHostAddr`, `LastHostAddr` and `HostCount`.
