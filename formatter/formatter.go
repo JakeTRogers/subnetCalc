@@ -178,7 +178,6 @@ func formatBigIntWithCommas(n *big.Int) string {
 		result = append(result, byte(c))
 	}
 	return string(result)
-
 }
 
 // FormatNumber formats a non-negative integer with comma thousand separators (e.g., 1234 becomes "1,234").

@@ -399,9 +399,7 @@ func BenchmarkCLI_execution(b *testing.B) {
 		b.Fatalf("Failed to build binary: %v", err)
 	}
 
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		cmd := exec.Command(binary, "192.168.1.0/24")
 		_ = cmd.Run()
 	}

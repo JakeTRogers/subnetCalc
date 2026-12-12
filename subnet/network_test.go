@@ -359,13 +359,13 @@ func TestNetwork_methods(t *testing.T) {
 }
 
 func BenchmarkNewNetwork(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = NewNetwork("192.168.1.0/24")
 	}
 }
 
 func BenchmarkDivide(b *testing.B) {
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		n, _ := NewNetwork("10.0.0.0/8")
 		_ = n.Divide(16)
 	}
