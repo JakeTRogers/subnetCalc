@@ -14,12 +14,6 @@
         "source=${localEnv:HOME}/.copilot,target=/home/vscode/.copilot,type=bind"
     ],
     "initializeCommand": "mkdir -p \"${localEnv:HOME}/.config/gh\" \"${localEnv:HOME}/.claude\" \"${localEnv:HOME}/.copilot\"",
-    "runArgs": [
-        "--userns=keep-id"
-    ],
-    "securityOpt": [
-        "no-new-privileges=false"
-    ],
     "customizations": {
         "vscode": {
             "settings": {
@@ -49,5 +43,11 @@
     "containerEnv": {
         "HOME": "/home/vscode"
     },
-    "remoteUser": "vscode"
+    "remoteUser": "vscode",
+    "runArgs": [
+        "--userns=keep-id"
+    ],
+    "securityOpt": [
+        "no-new-privileges=false"
+    ]
 }

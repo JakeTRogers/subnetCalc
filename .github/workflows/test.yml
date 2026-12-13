@@ -19,24 +19,6 @@ jobs:
   go-test:
     name: Run Go tests
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-
-      - name: Set Up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
-        with:
-          go-version-file: go.mod
-          check-latest: true
-          cache: true
-
-      - name: Run tests
-        run: go test ./... -v
-
-  go-coverage:
-    name: Run Go coverage
-    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout
@@ -49,8 +31,8 @@ jobs:
           check-latest: true
           cache: true
 
-      - name: Run coverage
-        run: go test ./... -coverprofile=coverage.out
+      - name: Check that go.mod and go.sum are tidy
+        run: go mod tidy -diff
 
-      - name: Print coverage summary
-        run: go tool cover -func=coverage.out
+      - name: Run tests and check coverage
+        run: scripts/test-coverage.sh

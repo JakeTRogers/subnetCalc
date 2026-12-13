@@ -1,3 +1,14 @@
+## v1.1.10 (2026-12-12)
+
+### Fix
+
+- **tui**: export the exact Host Count of large Networks
+
+### Refactor
+
+- use current Go idioms
+- **agents**: drop the generic Go style file
+
 ## v1.1.9 (2026-12-11)
 
 ### Fix

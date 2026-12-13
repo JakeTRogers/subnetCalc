@@ -519,8 +519,7 @@ func BenchmarkJSONFormatter(b *testing.B) {
 	_ = n.Divide(16)
 	f := NewJSONFormatter(true)
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = f.FormatSubnets(n)
 	}
 }
@@ -530,8 +529,7 @@ func BenchmarkTableFormatter(b *testing.B) {
 	_ = n.Divide(26)
 	f := NewTableFormatter(120)
 
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
+	for b.Loop() {
 		_, _ = f.FormatSubnets(n)
 	}
 }

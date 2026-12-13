@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"math/big"
 	"net/netip"
 
 	"github.com/JakeTRogers/subnetCalc/subnet"
@@ -64,7 +65,7 @@ type ExportNode struct {
 	LastHostAddr  string        `json:"lastIP"`                  // Last Host Address
 	BroadcastAddr string        `json:"broadcastAddr,omitempty"` // Broadcast Address, omitted when the Network has none
 	SubnetMask    string        `json:"subnetMask"`              // Subnet mask
-	HostCount     uint          `json:"hosts"`                   // Host Count
+	HostCount     *big.Int      `json:"hosts"`                   // Host Count
 	Children      []*ExportNode `json:"children,omitempty"`      // The two Subnets if split
 }
 
@@ -144,7 +145,7 @@ func (n *SubnetNode) toExportNode() *ExportNode {
 		FirstHostAddr: n.Network.FirstHostAddr.String(),
 		LastHostAddr:  n.Network.LastHostAddr.String(),
 		SubnetMask:    n.Network.SubnetMask.String(),
-		HostCount:     n.HostCount(),
+		HostCount:     n.Network.HostCount,
 	}
 	if n.Network.BroadcastAddr.IsValid() {
 		export.BroadcastAddr = n.Network.BroadcastAddr.String()

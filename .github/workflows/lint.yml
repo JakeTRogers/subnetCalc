@@ -1,7 +1,10 @@
 name: Linter
 on:
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
   push:
-    branches-ignore:
+    branches:
       - main
 
 permissions:
@@ -9,7 +12,6 @@ permissions:
 
 jobs:
   golangci:
-    if: github.actor != 'dependabot[bot]'
     name: Linting Go code
     runs-on: ubuntu-latest
     steps:
@@ -19,7 +21,20 @@ jobs:
         with:
           go-version-file: go.mod
           check-latest: true
+      # CI and pre-commit must run the same golangci-lint version. Dependabot only updates the
+      # pre-commit pin, so read the version from its "# frozen: vX.Y.Z" comment instead of
+      # pinning it again here.
+      - name: Read golangci-lint version from pre-commit config
+        id: golangci-version
+        run: |
+          version=$(grep -A1 'repo: https://github.com/golangci/golangci-lint$' .pre-commit-config.yaml |
+            sed -nE 's/^ *rev: .*(v[0-9]+\.[0-9]+\.[0-9]+)$/\1/p')
+          if [[ -z "$version" ]]; then
+            echo "::error::No golangci-lint version found in .pre-commit-config.yaml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: golangci-lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a  # v9.3.0
         with:
-          version: latest
+          version: ${{ steps.golangci-version.outputs.version }}

@@ -4,22 +4,27 @@ updates:
     directory: "/.devcontainer"
     schedule:
       interval: "monthly"
-    allow:
-      - dependency-name: "*astral-sh/uv"
-      - dependency-name: "devcontainers/go"
+    # Go minor versions are raised by hand, together with go.mod.
     ignore:
       - dependency-name: "devcontainers/go"
         update-types:
           - "version-update:semver-major"
           - "version-update:semver-minor"
     commit-message:
-      prefix: "build(deps)"
+      prefix: "build(devcontainer)"
+    # Dependabot gets image publish dates only from Docker Hub, so a cooldown can't work for the Go
+    # image on Microsoft's registry.
+    cooldown:
+      default-days: 10
+      exclude:
+        - "devcontainers/go"
+  # No cooldown: the features' registry entries have no publish date.
   - package-ecosystem: "devcontainers"
     directory: "/"
     schedule:
       interval: "monthly"
     commit-message:
-      prefix: "build(deps)"
+      prefix: "build(devcontainer)"
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
@@ -32,6 +37,7 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    open-pull-requests-limit: 10
     commit-message:
       prefix: "fix(deps)"
     cooldown:

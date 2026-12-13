@@ -308,6 +308,20 @@ func TestSubnetNode_ExportJSON(t *testing.T) {
 	}
 }
 
+// A /32 holds more Host Addresses than a uint can count.
+func TestSubnetNode_ExportJSON_largeHostCount(t *testing.T) {
+	t.Parallel()
+	node := createSubnetNode(netip.MustParsePrefix("2001:db8::/32"), nil)
+	jsonStr, err := node.ExportJSON()
+	if err != nil {
+		t.Fatalf("ExportJSON() error = %v", err)
+	}
+
+	if want := `"hosts": ` + node.Network.HostCount.String() + "\n"; !strings.Contains(jsonStr, want) {
+		t.Errorf("ExportJSON() does not contain %q:\n%s", want, jsonStr)
+	}
+}
+
 func TestSubnetNode_ExportJSON_withChildren(t *testing.T) {
 	t.Parallel()
 	node := createSubnetNode(netip.MustParsePrefix("192.168.1.0/24"), nil)
