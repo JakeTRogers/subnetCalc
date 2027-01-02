@@ -33,7 +33,7 @@ repos:
         files: (\.go|^go\.(mod|sum)|^scripts/test-coverage\.sh)$
         stages: [pre-commit]
   - repo: https://github.com/commitizen-tools/commitizen
-    rev: fb3d172721d67324b2b85cce07abe9caa3cea492  # frozen: v4.20.1
+    rev: fa8a5e2a4c679a6ae65ba4eef54f371b193cce8b  # frozen: v4.21.0
     hooks:
       - id: commitizen
         stages:
